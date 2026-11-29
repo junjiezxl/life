@@ -17,6 +17,7 @@ from .models import (
     CTraderOAuthExchangeRequest,
     CTraderOAuthRefreshRequest,
     CTraderSyncRequest,
+    FleetAuditRunRequest,
     IBKRSyncRequest,
     AccountCreate,
     AccountUpdate,
@@ -89,6 +90,11 @@ from .services.ctrader_service import (
     start_background_ctrader_sync,
     sync_ctrader_deals,
     test_ctrader_connection,
+)
+from .services.fleet_audit_service import (
+    SHANGHAI_TZ,
+    compute_fleet_audit,
+    run_fleet_audit_and_notify,
 )
 from .services.ctrader_oauth_service import (
     build_authorize_url,
@@ -467,7 +473,15 @@ async def _ctrader_auto_sync_loop() -> None:
             if settings.get("ctrader_auto_sync_enabled") != "1":
                 continue
             interval_sec = max(15, int(settings.get("ctrader_sync_interval_sec") or "60"))
-            await sync_ctrader_deals(days=3, push_new=True, mode="incremental", overlap_seconds=3)
+            sync_res = await sync_ctrader_deals(days=3, push_new=True, mode="incremental", overlap_seconds=3)
+            if (
+                int(sync_res.get("inserted") or 0) > 0
+                and settings.get("fleet_audit_enabled", "1") == "1"
+                and settings.get("fleet_audit_realtime_alert", "1") == "1"
+            ):
+                chk = compute_fleet_audit(cfg=settings)
+                if int(chk.get("critical_count") or 0) > 0:
+                    await run_fleet_audit_and_notify(run_type="realtime", push_notify=True, sync_first=False)
             await asyncio.sleep(max(0, interval_sec - 30))
         except Exception:
             pass
@@ -647,6 +661,34 @@ async def _ib_gateway_loop() -> None:
         await asyncio.sleep(float(interval_sec))
 
 
+async def _fleet_audit_weekly_loop() -> None:
+    await asyncio.sleep(45.0)
+    while True:
+        try:
+            settings = get_all_settings()
+            if settings.get("fleet_audit_enabled", "1") == "1":
+                now_sh = datetime.now(SHANGHAI_TZ)
+                target_wd = max(0, min(6, int(settings.get("fleet_audit_weekday") or "6")))
+                target_hr = max(0, min(23, int(settings.get("fleet_audit_hour") or "20")))
+                iso = now_sh.isocalendar()
+                week_key = f"{iso[0]}-W{iso[1]:02d}"
+                if (
+                    now_sh.weekday() == target_wd
+                    and now_sh.hour >= target_hr
+                    and (settings.get("fleet_audit_last_weekly_key") or "") != week_key
+                ):
+                    update_settings({"fleet_audit_last_weekly_key": week_key})
+                    has_ct = bool((settings.get("ctrader_access_token") or "").strip())
+                    await run_fleet_audit_and_notify(
+                        run_type="weekly",
+                        push_notify=True,
+                        sync_first=has_ct,
+                    )
+        except Exception:
+            pass
+        await asyncio.sleep(600.0)
+
+
 @app.on_event("startup")
 async def on_startup() -> None:
     init_db(seed_demo=True)
@@ -654,6 +696,7 @@ async def on_startup() -> None:
     asyncio.create_task(_bark_due_reminder_loop())
     asyncio.create_task(_ctrader_auto_sync_loop())
     asyncio.create_task(_ctrader_token_auto_refresh_loop())
+    asyncio.create_task(_fleet_audit_weekly_loop())
     asyncio.create_task(_ib_gateway_loop())
     asyncio.create_task(_startup_update_notify_task())
     asyncio.create_task(_startup_legacy_deals_repair_task())
@@ -740,6 +783,29 @@ async def api_ctrader_test() -> Dict[str, Any]:
         return await test_ctrader_connection()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/ctrader/fleet-audit")
+def api_ctrader_fleet_audit(
+    window_days: Optional[int] = Query(None, ge=0, le=3650),
+    account_id: str = "",
+) -> Dict[str, Any]:
+    return compute_fleet_audit(window_days=window_days, account_id=account_id)
+
+
+@app.post("/api/ctrader/fleet-audit/run")
+async def api_ctrader_fleet_audit_run(payload: Optional[FleetAuditRunRequest] = None) -> Dict[str, Any]:
+    req = payload or FleetAuditRunRequest()
+    try:
+        return await run_fleet_audit_and_notify(
+            run_type="manual",
+            window_days=req.window_days,
+            account_id=req.account_id,
+            push_notify=req.push_notify,
+            sync_first=req.sync_first,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc).strip() or repr(exc)) from exc
 
 
 @app.get("/api/ctrader/oauth/authorize-url")

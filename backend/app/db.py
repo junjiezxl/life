@@ -111,6 +111,21 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "ibgw_notify_fills": "1",
     "ibgw_notify_disconnect": "1",
     "ibgw_account": "",
+    "fleet_audit_enabled": "1",
+    "fleet_audit_weekday": "6",
+    "fleet_audit_hour": "20",
+    "fleet_audit_window_days": "90",
+    "fleet_audit_min_trades": "8",
+    "fleet_audit_pf_warn": "1.10",
+    "fleet_audit_pf_critical": "0.85",
+    "fleet_audit_wr_drop_warn": "15",
+    "fleet_audit_wr_drop_critical": "25",
+    "fleet_audit_max_loss_streak": "5",
+    "fleet_audit_notify_healthy": "1",
+    "fleet_audit_realtime_alert": "1",
+    "fleet_audit_last_run_at": "",
+    "fleet_audit_last_weekly_key": "",
+    "fleet_audit_last_alert_sig": "",
 }
 
 
@@ -571,6 +586,26 @@ def init_db(seed_demo: bool = True) -> None:
                 created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_stock_trades_strategy ON stock_trades(strategy_id, traded_at);
+
+            CREATE TABLE IF NOT EXISTS fleet_audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_type TEXT NOT NULL DEFAULT 'manual',
+                window_days INTEGER NOT NULL DEFAULT 90,
+                account_id TEXT DEFAULT '',
+                total_trades INTEGER NOT NULL DEFAULT 0,
+                active_engines_seen INTEGER NOT NULL DEFAULT 0,
+                overall_pf REAL NOT NULL DEFAULT 0,
+                overall_wr REAL NOT NULL DEFAULT 0,
+                overall_net REAL NOT NULL DEFAULT 0,
+                alert_count INTEGER NOT NULL DEFAULT 0,
+                critical_count INTEGER NOT NULL DEFAULT 0,
+                warn_count INTEGER NOT NULL DEFAULT 0,
+                summary_text TEXT DEFAULT '',
+                report_json TEXT DEFAULT '{}',
+                pushed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_fleet_audit_created ON fleet_audit_logs(created_at DESC, id DESC);
             """
         )
 

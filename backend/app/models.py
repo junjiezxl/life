@@ -311,6 +311,25 @@ class SettingsUpdateRequest(BaseModel):
     ibgw_notify_fills: Optional[str] = None
     ibgw_notify_disconnect: Optional[str] = None
     ibgw_account: Optional[str] = None
+    fleet_audit_enabled: Optional[str] = None
+    fleet_audit_weekday: Optional[str] = None
+    fleet_audit_hour: Optional[str] = None
+    fleet_audit_window_days: Optional[str] = None
+    fleet_audit_min_trades: Optional[str] = None
+    fleet_audit_pf_warn: Optional[str] = None
+    fleet_audit_pf_critical: Optional[str] = None
+    fleet_audit_wr_drop_warn: Optional[str] = None
+    fleet_audit_wr_drop_critical: Optional[str] = None
+    fleet_audit_max_loss_streak: Optional[str] = None
+    fleet_audit_notify_healthy: Optional[str] = None
+    fleet_audit_realtime_alert: Optional[str] = None
+
+
+class FleetAuditRunRequest(BaseModel):
+    window_days: Optional[int] = Field(None, ge=0, le=3650)
+    account_id: str = ""
+    push_notify: bool = True
+    sync_first: bool = False
 
 
 class IBKRSyncRequest(BaseModel):
