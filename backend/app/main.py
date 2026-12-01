@@ -19,6 +19,7 @@ from .models import (
     CTraderSyncRequest,
     FleetAuditRunRequest,
     IBKRSyncRequest,
+    AppDeviceRegister,
     AccountCreate,
     AccountUpdate,
     AuthChangePasswordRequest,
@@ -220,6 +221,20 @@ async def auth_middleware(request: Request, call_next: Any) -> Response:
     if path in _PUBLIC_API_PATHS:
         return await call_next(request)
 
+    if path.startswith("/api/app/") or path == "/api/app":
+        if session_user:
+            return await call_next(request)
+        bearer = ""
+        auth_header = request.headers.get("authorization") or ""
+        if auth_header.lower().startswith("bearer "):
+            bearer = auth_header[7:].strip()
+        from .services.app_notify_service import app_token_matches
+
+        if bearer and app_token_matches(bearer):
+            request.state.app_client = True
+            return await call_next(request)
+        return JSONResponse(status_code=401, content={"detail": "未授权：请登录网站或提供有效的 App 令牌"})
+
     if not session_user:
         return JSONResponse(status_code=401, content={"detail": "未登录或登录已过期，请先登录"})
 
@@ -396,6 +411,8 @@ async def _push_new_reminders_bark(reminders: List[Dict[str, Any]], prefix: str 
             body=msg["body"],
             settings=settings,
             priority=str(rem.get("priority") or "medium"),
+            source="reminder",
+            reminder_id=rem.get("id"),
         )
 
 
@@ -448,6 +465,8 @@ async def _check_and_push_due_reminders() -> int:
                 body=msg["body"],
                 settings=settings,
                 priority=str(rem.get("priority") or "high"),
+                source="reminder",
+                reminder_id=rem.get("id"),
             )
             if res.get("ok"):
                 pushed += 1
@@ -602,6 +621,7 @@ async def check_and_notify_version_update() -> Dict[str, Any]:
         settings=settings,
         priority="high",
         group="LifeHub",
+        source="version",
     )
     if res.get("ok"):
         update_settings({"last_notified_build_id": notify_key})
@@ -1457,6 +1477,8 @@ async def push_single_reminder_bark(reminder_id: int) -> Dict[str, Any]:
         settings=settings,
         priority=str(rem.get("priority") or "medium"),
         force=True,
+        source="reminder",
+        reminder_id=reminder_id,
     )
     if res.get("ok"):
         with get_conn() as conn:
@@ -4293,7 +4315,8 @@ async def refresh_grid_quotes(strategy_id: Optional[int] = Query(None)) -> Dict[
 @app.get("/api/settings")
 def get_settings_endpoint() -> Dict[str, str]:
     settings = get_all_settings()
-    # Mask sensitive keys slightly? Actually user needs to view/edit local config in personal app, keep intact or return full in local self-hosted app.
+    # The hash is only for bearer checks. The plaintext token stays so the owner can copy it.
+    settings.pop("app_api_token_hash", None)
     return settings
 
 
@@ -4303,6 +4326,7 @@ async def update_settings_endpoint(payload: SettingsUpdateRequest) -> Dict[str, 
     saved = update_settings(updates)
     if any(k.startswith("ctrader_") for k in updates):
         await market_service.on_settings_updated()
+    saved.pop("app_api_token_hash", None)
     return saved
 
 
@@ -4325,6 +4349,75 @@ async def test_bark_endpoint() -> Dict[str, Any]:
         settings=settings,
         priority="high",
         force=True,
+        source="bark_test",
+        huawei_test_message=True,
+    )
+
+
+@app.post("/api/settings/harmony/rotate-token")
+def rotate_harmony_token() -> Dict[str, Any]:
+    token = secrets.token_urlsafe(32)
+    saved = update_settings({"app_api_token": token})
+    return {"ok": True, "app_api_token": saved.get("app_api_token") or token}
+
+
+# ---------------- HarmonyOS app (Bearer app token or website session) ----------------
+
+
+@app.post("/api/app/device")
+def app_register_device(payload: AppDeviceRegister) -> Dict[str, Any]:
+    from .services.app_notify_service import upsert_device
+
+    try:
+        device_id = upsert_device(payload.push_token, payload.device_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "device_id": device_id}
+
+
+@app.get("/api/app/inbox")
+def app_inbox(limit: int = Query(100, ge=1, le=500)) -> Dict[str, Any]:
+    from .services.app_notify_service import list_inbox
+
+    return {"items": list_inbox(limit)}
+
+
+@app.get("/api/app/gold")
+def app_gold() -> Dict[str, Any]:
+    book = list_ctrader_deals(limit=5000)
+    trades = book.get("trades") or []
+    open_deals = [item for item in trades if item.get("status") in ("open", "partial")]
+    return {
+        "market": market_service.get_detailed_status(),
+        "open_deals": open_deals,
+        "deals": book,
+    }
+
+
+@app.get("/api/app/stocks")
+def app_stocks() -> Dict[str, Any]:
+    from .services.app_notify_service import classify_stocks_state
+
+    overview = get_ibgw_overview()
+    payload = dict(overview)
+    payload["state"] = classify_stocks_state(overview)
+    payload["configured"] = bool((overview.get("summary") or {}).get("configured"))
+    return payload
+
+
+@app.post("/api/app/test-push")
+async def app_test_push() -> Dict[str, Any]:
+    settings = get_all_settings()
+    return await send_bark_push(
+        title="LifeHub 鸿蒙推送测试",
+        body="这是一条鸿蒙 App 测试通知。已开启的 Bark 会同时收到；华为 Push Kit 以测试消息发送，不占用资讯营销每日配额。",
+        settings=settings,
+        priority="high",
+        group="LifeHub",
+        force=settings.get("bark_enabled", "0") == "1",
+        source="test",
+        huawei_test_message=True,
+        force_huawei=True,
     )
 
 

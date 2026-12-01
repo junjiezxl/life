@@ -483,6 +483,9 @@ export const api = {
   testAi: () => request<{ ok: boolean; provider: string; message: string }>('/api/settings/test-ai', { method: 'POST' }),
   testProxy: () => request<{ ok: boolean; message: string }>('/api/settings/test-proxy', { method: 'POST' }),
   testBark: () => request<{ ok: boolean; message: string }>('/api/settings/test-bark', { method: 'POST' }),
+  rotateHarmonyToken: () =>
+    request<{ ok: boolean; app_api_token: string }>('/api/settings/harmony/rotate-token', { method: 'POST' }),
+  testHarmonyPush: () => request<{ ok: boolean; message: string }>('/api/app/test-push', { method: 'POST' }),
   getCTraderDeals: (limit = 5000) => request<import('./types').CTraderDealsResponse>(`/api/ctrader/deals?limit=${limit}`),
   getCTraderSyncStatus: () => request<import('./types').CTraderSyncStatus>('/api/ctrader/sync/status'),
   syncCTraderDeals: (options?: {

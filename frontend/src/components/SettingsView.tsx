@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, BellRing, Bot, CheckCircle2, Copy, Database, ExternalLink, Globe, KeyRound, LogOut, Mail, Pencil, PlugZap, Plus, RefreshCw, Save, ShieldCheck, Trash2, TrendingUp, XCircle } from 'lucide-react';
+import { Activity, BellRing, Bot, CheckCircle2, Copy, Database, ExternalLink, Globe, KeyRound, LogOut, Mail, Pencil, PlugZap, Plus, RefreshCw, Save, ShieldCheck, Smartphone, Trash2, TrendingUp, XCircle } from 'lucide-react';
 import { api } from '../api';
 import type { AppSettings, EmailAccount, EmailSyncStatus } from '../types';
 
-export type SettingsTabKey = 'proxy' | 'ai' | 'mail' | 'ctrader' | 'ibkr' | 'security';
+export type SettingsTabKey = 'proxy' | 'ai' | 'mail' | 'harmony' | 'ctrader' | 'ibkr' | 'security';
 
 const SETTINGS_TABS: Array<{ key: SettingsTabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'proxy', label: '全局代理', icon: Globe },
   { key: 'ai', label: 'AI & 思源', icon: Bot },
   { key: 'mail', label: '邮箱 & Bark', icon: Mail },
+  { key: 'harmony', label: '鸿蒙 App', icon: Smartphone },
   { key: 'ctrader', label: 'cTrader', icon: Activity },
   { key: 'ibkr', label: 'IBKR 盈透', icon: TrendingUp },
   { key: 'security', label: '账号 & 数据', icon: ShieldCheck },
@@ -57,6 +58,10 @@ export const SettingsView: React.FC<Props> = ({
     enabled: true,
   });
   const [barkTestResult, setBarkTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [harmonyTestResult, setHarmonyTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [harmonyTesting, setHarmonyTesting] = useState(false);
+  const [harmonyRotating, setHarmonyRotating] = useState(false);
+  const [showHarmonyToken, setShowHarmonyToken] = useState(false);
   const [proxyTestResult, setProxyTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [proxyTesting, setProxyTesting] = useState(false);
   const [ctraderTestResult, setCtraderTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -308,6 +313,53 @@ export const SettingsView: React.FC<Props> = ({
     await api.updateSettings(settings);
     const res = await api.testBark();
     setBarkTestResult(res);
+  };
+
+  const handleRotateHarmonyToken = async () => {
+    if ((settings.app_api_token || '').trim() && !window.confirm('轮换后，已配对的鸿蒙 App 需要重新粘贴新令牌。继续？')) {
+      return;
+    }
+    setHarmonyRotating(true);
+    try {
+      const res = await api.rotateHarmonyToken();
+      setSettings((prev) => ({ ...prev, app_api_token: res.app_api_token }));
+      onNotify('已生成新的配对令牌，请复制到鸿蒙 App');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '生成配对令牌失败');
+    } finally {
+      setHarmonyRotating(false);
+    }
+  };
+
+  const handleCopyHarmonyToken = async () => {
+    const token = (settings.app_api_token || '').trim();
+    if (!token) {
+      onNotify('请先生成配对令牌');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(token);
+      onNotify('配对令牌已复制');
+    } catch {
+      onNotify('复制失败，请在输入框中手动选择');
+    }
+  };
+
+  const handleTestHarmony = async () => {
+    setHarmonyTesting(true);
+    setHarmonyTestResult(null);
+    try {
+      await api.updateSettings(settings);
+      const res = await api.testHarmonyPush();
+      setHarmonyTestResult(res);
+    } catch (err) {
+      setHarmonyTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : '测试推送失败',
+      });
+    } finally {
+      setHarmonyTesting(false);
+    }
   };
 
   const handleTestCTrader = async () => {
@@ -634,6 +686,14 @@ export const SettingsView: React.FC<Props> = ({
                 onChange={(e) => updateField('bark_use_proxy', e.target.checked ? '1' : '0')}
               />
               <span>Bark 消息推送</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.huawei_use_proxy === '1'}
+                onChange={(e) => updateField('huawei_use_proxy', e.target.checked ? '1' : '0')}
+              />
+              <span>华为 Push Kit</span>
             </label>
           </div>
         </div>
@@ -1956,6 +2016,168 @@ export const SettingsView: React.FC<Props> = ({
           >
             {ibkrTestResult.ok ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
             <span>{ibkrTestResult.message}</span>
+          </div>
+        )}
+      </div>
+      )}
+
+      {activeSection === 'harmony' && (
+      <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Smartphone className="h-5 w-5 text-red-600" />
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">鸿蒙 App 配对与华为 Push Kit</h3>
+              <p className="text-xs text-slate-500">
+                App 不使用网站账号。把本站地址和下面的配对令牌填进 App 一次即可。提醒仍走原来的 Bark；开启华为推送后会同时写入收件箱并调用 Push Kit。
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleTestHarmony}
+            disabled={harmonyTesting}
+            className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+          >
+            {harmonyTesting ? '发送中...' : '发送测试推送'}
+          </button>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1">App 配对令牌（只在本机设置里保存，不会写入代码仓库）</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type={showHarmonyToken ? 'text' : 'password'}
+              autoComplete="off"
+              value={settings.app_api_token || ''}
+              onChange={(e) => updateField('app_api_token', e.target.value)}
+              placeholder="点击「生成 / 轮换」后复制到鸿蒙 App"
+              className="min-w-[16rem] flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono"
+            />
+            <button
+              type="button"
+              onClick={() => setShowHarmonyToken((prev) => !prev)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {showHarmonyToken ? '隐藏' : '显示'}
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyHarmonyToken}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              复制
+            </button>
+            <button
+              type="button"
+              onClick={handleRotateHarmonyToken}
+              disabled={harmonyRotating}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              {harmonyRotating ? '生成中...' : '生成 / 轮换'}
+            </button>
+          </div>
+        </div>
+
+        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={settings.huawei_push_enabled === '1'}
+            onChange={(e) => updateField('huawei_push_enabled', e.target.checked ? '1' : '0')}
+          />
+          <span>启用华为 Push Kit（需至少一台已注册设备，且凭证完整）</span>
+        </label>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Project ID（AppGallery Connect 项目设置）</label>
+            <input
+              type="text"
+              autoComplete="off"
+              value={settings.huawei_project_id || ''}
+              onChange={(e) => updateField('huawei_project_id', e.target.value)}
+              placeholder="AGC 项目 ID"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Client ID（服务账号 JSON 的 sub_account）</label>
+            <input
+              type="text"
+              autoComplete="off"
+              value={settings.huawei_client_id || ''}
+              onChange={(e) => updateField('huawei_client_id', e.target.value)}
+              placeholder="sub_account，粘贴整份 JSON 时可留空"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Key ID（服务账号 JSON 的 key_id）</label>
+            <input
+              type="text"
+              autoComplete="off"
+              value={settings.huawei_key_id || ''}
+              onChange={(e) => updateField('huawei_key_id', e.target.value)}
+              placeholder="key_id，粘贴整份 JSON 时可留空"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">通知 category</label>
+            <input
+              type="text"
+              value={settings.huawei_message_category || 'WORK'}
+              onChange={(e) => updateField('huawei_message_category', e.target.value)}
+              placeholder="WORK"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1">
+            Client Secret（私钥 PEM，或直接粘贴服务账号 JSON）
+          </label>
+          <textarea
+            rows={4}
+            autoComplete="off"
+            spellCheck={false}
+            value={settings.huawei_client_secret || ''}
+            onChange={(e) => updateField('huawei_client_secret', e.target.value)}
+            placeholder="-----BEGIN PRIVATE KEY----- 或整份服务账号 JSON"
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono"
+          />
+        </div>
+
+        <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={settings.huawei_use_proxy === '1'}
+            onChange={(e) => updateField('huawei_use_proxy', e.target.checked ? '1' : '0')}
+          />
+          <span>通过全局代理连接 push-api.cloud.huawei.com</span>
+        </label>
+
+        <div className="rounded-xl border border-amber-200/80 bg-amber-50/80 p-3.5 text-xs text-amber-900 space-y-1.5">
+          <div className="font-semibold">资讯营销每日上限</div>
+          <p>
+            提醒默认使用 category <span className="font-mono">WORK</span>（服务与通讯里的工作事项 / 待办）。需要先在 AppGallery Connect 申请「通知消息自分类」里的服务与通讯权益。
+          </p>
+          <p>
+            若该权益未开通，华为会把消息按资讯营销 <span className="font-mono">MARKETING</span> 处理，发送不会在这里被拦住。中国大陆每个自然日、每台设备、每个应用最多 2 条（具备《互联网新闻信息服务许可证》的新闻类应用为 5 条）。本页测试按钮使用 testMessage，不占用这 2 条。
+          </p>
+        </div>
+
+        {harmonyTestResult && (
+          <div
+            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs ${
+              harmonyTestResult.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+            }`}
+          >
+            {harmonyTestResult.ok ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
+            <span>{harmonyTestResult.message}</span>
           </div>
         )}
       </div>

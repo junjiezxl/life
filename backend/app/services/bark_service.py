@@ -1,3 +1,4 @@
+import logging
 import re
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
@@ -5,6 +6,8 @@ from urllib.parse import urlparse
 import httpx
 
 from .proxy_service import build_httpx_kwargs
+
+logger = logging.getLogger(__name__)
 
 
 def _build_bark_push_url(server_url: str, device_key: str) -> str:
@@ -34,14 +37,18 @@ def _parse_extra_push_urls(raw: str) -> List[str]:
 
 
 def has_any_push_channel(settings: Dict[str, str]) -> bool:
-    """Return True if global notification push is enabled and at least Bark OR an extra push URL is configured."""
-    if settings.get("bark_enabled", "0") != "1":
+    """Return True if Bark, an extra push URL, or a ready Huawei device channel is configured."""
+    if settings.get("bark_enabled", "0") == "1":
+        if (settings.get("bark_device_key") or "").strip():
+            return True
+        if settings.get("extra_push_enabled", "1") != "0" and _parse_extra_push_urls(settings.get("extra_push_urls") or ""):
+            return True
+    try:
+        from .app_notify_service import huawei_channel_ready
+
+        return huawei_channel_ready(settings)
+    except Exception:
         return False
-    if (settings.get("bark_device_key") or "").strip():
-        return True
-    if settings.get("extra_push_enabled", "1") != "0" and _parse_extra_push_urls(settings.get("extra_push_urls") or ""):
-        return True
-    return False
 
 
 def _priority_to_bark_level(priority: str) -> str:
@@ -75,7 +82,7 @@ def _build_extra_push_payload(url: str, title: str, body: str, priority: str, gr
     return payload
 
 
-async def send_bark_push(
+async def _send_bark_channels(
     title: str,
     body: str,
     settings: Dict[str, str],
@@ -162,6 +169,43 @@ async def send_bark_push(
         "message": "；".join(channel_results) if channel_results else "无可用推送通道",
         "channels": channel_results,
     }
+
+
+async def send_bark_push(
+    title: str,
+    body: str,
+    settings: Dict[str, str],
+    priority: str = "medium",
+    group: Optional[str] = None,
+    force: bool = False,
+    *,
+    source: str = "",
+    reminder_id: Optional[int] = None,
+    huawei_test_message: bool = False,
+    force_huawei: bool = False,
+) -> Dict[str, Any]:
+    """Send Bark and extra URLs, then record inbox history and try Huawei Push Kit.
+
+    When Huawei is not part of this call, the return value is the Bark result unchanged.
+    """
+    bark_res = await _send_bark_channels(title, body, settings, priority, group, force)
+    try:
+        from .app_notify_service import apply_harmony_fanout
+
+        return await apply_harmony_fanout(
+            bark_res,
+            title=title,
+            body=body,
+            settings=settings,
+            group=(group or settings.get("bark_group") or "LifeHub"),
+            source=source,
+            reminder_id=reminder_id,
+            huawei_test_message=huawei_test_message,
+            force_huawei=force_huawei,
+        )
+    except Exception:
+        logger.warning("Harmony fan-out failed; Bark result kept")
+        return bark_res
 
 
 def format_reminder_bark_message(rem: Dict[str, Any], prefix: str = "") -> Dict[str, str]:

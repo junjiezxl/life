@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sqlite3
@@ -126,6 +127,15 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "fleet_audit_last_run_at": "",
     "fleet_audit_last_weekly_key": "",
     "fleet_audit_last_alert_sig": "",
+    "app_api_token": "",
+    "app_api_token_hash": "",
+    "huawei_push_enabled": "0",
+    "huawei_project_id": "",
+    "huawei_client_id": "",
+    "huawei_key_id": "",
+    "huawei_client_secret": "",
+    "huawei_message_category": "WORK",
+    "huawei_use_proxy": "0",
 }
 
 
@@ -606,6 +616,25 @@ def init_db(seed_demo: bool = True) -> None:
                 created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_fleet_audit_created ON fleet_audit_logs(created_at DESC, id DESC);
+
+            CREATE TABLE IF NOT EXISTS app_devices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                push_token TEXT NOT NULL UNIQUE,
+                device_name TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_inbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                group_name TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT '',
+                reminder_id INTEGER,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_app_inbox_created ON app_inbox(created_at DESC, id DESC);
             """
         )
 
@@ -1003,6 +1032,11 @@ def get_all_settings() -> Dict[str, str]:
 
 
 def update_settings(updates: Dict[str, Any]) -> Dict[str, str]:
+    if "app_api_token" in updates and updates.get("app_api_token") is not None:
+        updates = dict(updates)
+        token = str(updates.get("app_api_token") or "").strip()
+        updates["app_api_token"] = token
+        updates["app_api_token_hash"] = hashlib.sha256(token.encode("utf-8")).hexdigest() if token else ""
     ts = now_iso()
     with get_conn() as conn:
         for k, v in updates.items():
@@ -1038,6 +1072,8 @@ def reset_all_data(reseed: bool = False) -> None:
             DELETE FROM ibgw_orders;
             DELETE FROM stock_trades;
             DELETE FROM grid_strategies;
+            DELETE FROM app_inbox;
+            DELETE FROM app_devices;
             """
         )
         conn.execute(

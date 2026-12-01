@@ -277,6 +277,14 @@ class SettingsUpdateRequest(BaseModel):
     ctrader_oauth_use_proxy: Optional[str] = None
     ibkr_use_proxy: Optional[str] = None
     bark_use_proxy: Optional[str] = None
+    app_api_token: Optional[str] = None
+    huawei_push_enabled: Optional[str] = None
+    huawei_project_id: Optional[str] = None
+    huawei_client_id: Optional[str] = None
+    huawei_key_id: Optional[str] = None
+    huawei_client_secret: Optional[str] = None
+    huawei_message_category: Optional[str] = None
+    huawei_use_proxy: Optional[str] = None
     ctrader_client_id: Optional[str] = None
     ctrader_client_secret: Optional[str] = None
     ctrader_access_token: Optional[str] = None
@@ -443,6 +451,11 @@ class PhoneCommRecordRequest(BaseModel):
     sync_to_finance: bool = True
     account_id: Optional[int] = None
     mark_keep_alive: bool = False
+
+
+class AppDeviceRegister(BaseModel):
+    push_token: str = Field(..., min_length=1, max_length=4096)
+    device_name: str = Field("", max_length=120)
 
 
 class AuthSetupRequest(BaseModel):

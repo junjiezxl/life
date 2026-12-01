@@ -2841,6 +2841,343 @@ class TestLifeHubAPI(unittest.TestCase):
             conn.execute("DELETE FROM fleet_audit_logs")
         update_settings({"bark_enabled": "0"})
 
+    def test_34_harmony_app_api_and_huawei_push(self):
+        import base64
+        import json
+        from datetime import datetime, timedelta
+        from unittest.mock import AsyncMock, patch
+
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+        from app.db import get_conn, update_settings
+        from app.services.app_notify_service import classify_stocks_state
+        from app.services.ctrader_market_service import market_service
+
+        auth_status = self.client.get("/api/auth/status").json()
+        if auth_status.get("setup_required"):
+            setup = self.client.post(
+                "/api/auth/setup",
+                json={"username": "admin", "password": "harmony_test_password"},
+            )
+            self.assertEqual(setup.status_code, 200, setup.text)
+        elif not auth_status.get("authenticated"):
+            logged_in = False
+            for password in ("new_password_456", "initial_password_123", "harmony_test_password"):
+                login = self.client.post(
+                    "/api/auth/login",
+                    json={"username": "admin", "password": password, "remember_me": True},
+                )
+                if login.status_code == 200:
+                    logged_in = True
+                    break
+            self.assertTrue(logged_in, "website session required for settings routes")
+
+        self.assertEqual(
+            classify_stocks_state(
+                {"summary": {"configured": False}, "positions": [], "sync_status": {}, "gateway_status": {}}
+            ),
+            "unconfigured",
+        )
+        sync_fail = {
+            "summary": {"configured": True, "latest_report_date": "2026-01-01"},
+            "positions": [{"symbol": "AAPL"}],
+            "accounts": ["U1"],
+            "sync_status": {"phase": "error", "last_error": "flex timeout"},
+            "gateway_status": {"phase": "idle", "last_error": None},
+        }
+        self.assertEqual(classify_stocks_state(sync_fail), "sync_error")
+        self.assertEqual(sync_fail["positions"][0]["symbol"], "AAPL")
+        self.assertEqual(
+            classify_stocks_state(
+                {
+                    "summary": {"configured": True},
+                    "positions": [],
+                    "accounts": [],
+                    "trades": [],
+                    "daily_equity": [],
+                    "sync_status": {"phase": "idle", "last_error": None},
+                    "gateway_status": {"phase": "idle", "last_error": None},
+                }
+            ),
+            "empty",
+        )
+        self.assertEqual(
+            classify_stocks_state(
+                {
+                    "summary": {"configured": True, "latest_report_date": "2026-01-01"},
+                    "positions": [{"symbol": "AAPL"}],
+                    "sync_status": {"phase": "completed", "last_error": None},
+                }
+            ),
+            "ok",
+        )
+
+        anon = TestClient(app)
+        self.assertEqual(anon.get("/api/app/gold").status_code, 401)
+        self.assertEqual(anon.get("/api/app/inbox").status_code, 401)
+        denied = anon.get("/api/app/stocks", headers={"Authorization": "Bearer not-the-real-token"})
+        self.assertEqual(denied.status_code, 401)
+        self.assertNotIn("not-the-real-token", denied.text)
+
+        rotated = self.client.post("/api/settings/harmony/rotate-token")
+        self.assertEqual(rotated.status_code, 200, rotated.text)
+        token = rotated.json()["app_api_token"]
+        self.assertGreaterEqual(len(token), 32)
+        settings_body = self.client.get("/api/settings").json()
+        self.assertNotIn("app_api_token_hash", settings_body)
+        self.assertEqual(settings_body.get("app_api_token"), token)
+        auth = {"Authorization": f"Bearer {token}"}
+
+        self.assertEqual(anon.get("/api/dashboard", headers=auth).status_code, 401)
+        self.assertEqual(anon.get("/api/settings", headers=auth).status_code, 401)
+        self.assertEqual(self.client.get("/api/app/inbox").status_code, 200)
+
+        reg1 = anon.post("/api/app/device", json={"push_token": "harmony-device-token-1", "device_name": "Mate"}, headers=auth)
+        self.assertEqual(reg1.status_code, 200, reg1.text)
+        self.assertTrue(reg1.json()["ok"])
+        reg2 = anon.post(
+            "/api/app/device",
+            json={"push_token": "harmony-device-token-1", "device_name": "Mate 70"},
+            headers=auth,
+        )
+        self.assertEqual(reg2.json()["device_id"], reg1.json()["device_id"])
+        with get_conn() as conn:
+            name = conn.execute(
+                "SELECT device_name FROM app_devices WHERE push_token = ?",
+                ("harmony-device-token-1",),
+            ).fetchone()["device_name"]
+        self.assertEqual(name, "Mate 70")
+
+        empty_inbox = anon.get("/api/app/inbox?limit=100", headers=auth)
+        self.assertEqual(empty_inbox.status_code, 200, empty_inbox.text)
+        self.assertIsInstance(empty_inbox.json()["items"], list)
+
+        with patch.object(
+            market_service,
+            "get_detailed_status",
+            return_value={"configured": False, "last_error": "auth failed", "quotes": {}},
+        ):
+            gold = anon.get("/api/app/gold", headers=auth)
+            self.assertEqual(gold.status_code, 200, gold.text)
+            body = gold.json()
+            self.assertEqual(body["market"]["last_error"], "auth failed")
+            self.assertEqual(body["market"]["quotes"], {})
+            self.assertIn("trades", body["deals"])
+            self.assertIn("deals", body["deals"])
+            self.assertIsInstance(body["open_deals"], list)
+
+        with patch.object(market_service, "get_detailed_status", side_effect=RuntimeError("tick upstream down")):
+            with self.assertRaises(RuntimeError):
+                anon.get("/api/app/gold", headers=auth)
+
+        with patch("app.main.list_ctrader_deals", side_effect=RuntimeError("deals upstream down")):
+            with self.assertRaises(RuntimeError):
+                anon.get("/api/app/gold", headers=auth)
+
+        unconfigured = {
+            "summary": {"configured": False, "latest_report_date": "", "total_nav": 0},
+            "positions": [],
+            "accounts": [],
+            "trades": [],
+            "daily_equity": [],
+            "sync_status": {"phase": "idle", "last_error": None},
+            "gateway_status": {"phase": "idle", "last_error": None, "enabled": False},
+        }
+        with patch("app.main.get_ibgw_overview", return_value=unconfigured):
+            stocks = anon.get("/api/app/stocks", headers=auth)
+            self.assertEqual(stocks.status_code, 200, stocks.text)
+            self.assertEqual(stocks.json()["state"], "unconfigured")
+            self.assertFalse(stocks.json()["configured"])
+            self.assertEqual(stocks.json()["positions"], [])
+            self.assertIn("summary", stocks.json())
+
+        failed = dict(unconfigured)
+        failed["summary"] = {"configured": True, "latest_report_date": "", "total_nav": 0}
+        failed["sync_status"] = {"phase": "error", "last_error": "flex down"}
+        with patch("app.main.get_ibgw_overview", return_value=failed):
+            stocks_err = anon.get("/api/app/stocks", headers=auth)
+            self.assertEqual(stocks_err.json()["state"], "sync_error")
+            self.assertEqual(stocks_err.json()["sync_status"]["last_error"], "flex down")
+            self.assertEqual(stocks_err.json()["positions"], [])
+
+        with patch("app.main.get_ibgw_overview", side_effect=RuntimeError("overview down")):
+            with self.assertRaises(RuntimeError):
+                anon.get("/api/app/stocks", headers=auth)
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        ).decode("utf-8")
+        from app.services.huawei_push_service import resolve_huawei_credentials
+
+        missing, missing_err = resolve_huawei_credentials(
+            {
+                "huawei_project_id": "",
+                "huawei_client_id": "",
+                "huawei_key_id": "",
+                "huawei_client_secret": "not-a-key",
+            }
+        )
+        self.assertIsNone(missing)
+        self.assertIn("Project ID", missing_err)
+        self.assertNotIn("not-a-key", missing_err)
+        parsed_creds, parsed_err = resolve_huawei_credentials(
+            {
+                "huawei_project_id": "explicit-project",
+                "huawei_client_id": "",
+                "huawei_key_id": "",
+                "huawei_client_secret": json.dumps(
+                    {
+                        "project_id": "from-json",
+                        "key_id": "json-key",
+                        "sub_account": "json-sub",
+                        "private_key": pem,
+                    }
+                ),
+            }
+        )
+        self.assertEqual(parsed_err, "")
+        self.assertIsNotNone(parsed_creds)
+        self.assertEqual(parsed_creds["project_id"], "explicit-project")
+        self.assertEqual(parsed_creds["key_id"], "json-key")
+        self.assertEqual(parsed_creds["sub_account"], "json-sub")
+        self.assertNotIn("private_key", parsed_err)
+
+        update_settings(
+            {
+                "bark_enabled": "1",
+                "bark_server_url": "https://api.day.app",
+                "bark_device_key": "harmony_bark_key",
+                "bark_group": "LifeHub",
+                "bark_push_on_create": "1",
+                "extra_push_enabled": "0",
+                "extra_push_urls": "",
+                "huawei_push_enabled": "1",
+                "huawei_project_id": "project-test",
+                "huawei_client_id": "sub-account-test",
+                "huawei_key_id": "key-test",
+                "huawei_client_secret": pem,
+                "huawei_message_category": "WORK",
+                "huawei_use_proxy": "0",
+            }
+        )
+
+        captured = []
+
+        class HuaweiResp:
+            def __init__(self, code: str, msg: str):
+                self.status_code = 200
+                self._code = code
+                self._msg = msg
+
+            def json(self):
+                return {"code": self._code, "msg": self._msg}
+
+        class HuaweiClient:
+            def __init__(self, *args, **kwargs):
+                self.kwargs = kwargs
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            async def post(self, url, json=None, headers=None):
+                captured.append({"url": url, "json": json, "headers": headers or {}})
+                category = ((json or {}).get("payload") or {}).get("notification", {}).get("category")
+                if category == "WORK":
+                    return HuaweiResp("80100016", "category WORK is not entitled")
+                return HuaweiResp("80000000", "Success")
+
+        class FakeResp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"code": 200, "message": "success"}
+
+        due_soon = (datetime.now().astimezone() + timedelta(minutes=8)).strftime("%Y-%m-%dT%H:%M")
+        with patch("app.services.huawei_push_service.AsyncClient", HuaweiClient), patch(
+            "app.services.bark_service.httpx.AsyncClient.post", new=AsyncMock(return_value=FakeResp())
+        ) as bark_post:
+            created = self.client.post(
+                "/api/reminders",
+                json={
+                    "title": "鸿蒙收件箱提醒",
+                    "description": "同时走 Bark 与华为",
+                    "due_at": due_soon,
+                    "priority": "high",
+                    "category": "life",
+                },
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            bark_urls = [call.args[0] for call in bark_post.call_args_list]
+            self.assertIn("https://api.day.app/harmony_bark_key", bark_urls)
+            self.assertTrue(all("push-api.cloud.huawei.com" not in url for url in bark_urls))
+            self.assertGreaterEqual(len(captured), 2)
+            self.assertTrue(captured[0]["url"].endswith("/v3/project-test/messages:send"))
+            self.assertEqual(captured[0]["headers"].get("push-type"), "0")
+            self.assertEqual(captured[0]["json"]["payload"]["notification"]["category"], "WORK")
+            self.assertEqual(captured[1]["json"]["payload"]["notification"]["category"], "MARKETING")
+            self.assertEqual(captured[1]["json"]["target"]["token"], ["harmony-device-token-1"])
+            click = captured[1]["json"]["payload"]["notification"]["clickAction"]
+            self.assertEqual(click["actionType"], 1)
+            self.assertEqual(click["action"], "lifehub.reminders")
+            self.assertEqual(click["uri"], "lifehub://reminders")
+            self.assertEqual(click["data"]["tab"], "reminders")
+            jwt_token = captured[0]["headers"]["Authorization"].split(" ", 1)[1]
+            self.assertTrue(captured[0]["headers"]["Authorization"].startswith("Bearer "))
+            self.assertEqual(jwt_token.count("."), 2)
+            header_b64, payload_b64, sig_b64 = jwt_token.split(".")
+            def _decode(part: str):
+                return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+            header = json.loads(_decode(header_b64))
+            payload = json.loads(_decode(payload_b64))
+            self.assertEqual(header["alg"], "PS256")
+            self.assertEqual(header["kid"], "key-test")
+            self.assertEqual(payload["iss"], "sub-account-test")
+            self.assertEqual(payload["aud"], "https://oauth-login.cloud.huawei.com/oauth2/v3/token")
+            key.public_key().verify(
+                _decode(sig_b64),
+                f"{header_b64}.{payload_b64}".encode("ascii"),
+                padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.DIGEST_LENGTH),
+                hashes.SHA256(),
+            )
+
+            inbox = anon.get("/api/app/inbox?limit=5", headers=auth).json()["items"]
+            self.assertGreaterEqual(len(inbox), 1)
+            self.assertEqual(inbox[0]["title"], "📌 新提醒：鸿蒙收件箱提醒")
+            self.assertEqual(inbox[0]["source"], "reminder")
+            self.assertEqual(inbox[0]["reminder_id"], created.json()["id"])
+            self.assertEqual(inbox[0]["group"], "LifeHub")
+
+            captured.clear()
+            tested = anon.post("/api/app/test-push", headers=auth)
+            self.assertEqual(tested.status_code, 200, tested.text)
+            self.assertTrue(tested.json()["ok"], tested.json())
+            self.assertTrue(captured[-1]["json"]["pushOptions"]["testMessage"])
+            latest = anon.get("/api/app/inbox?limit=1", headers=auth).json()["items"][0]
+            self.assertEqual(latest["source"], "test")
+            self.assertIn("测试", latest["title"])
+
+        update_settings(
+            {
+                "bark_enabled": "0",
+                "bark_device_key": "",
+                "huawei_push_enabled": "0",
+                "huawei_project_id": "",
+                "huawei_client_id": "",
+                "huawei_key_id": "",
+                "huawei_client_secret": "",
+                "app_api_token": "",
+            }
+        )
+        self.assertEqual(anon.get("/api/app/inbox", headers=auth).status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -106,3 +106,33 @@ docker compose up -d --build
 - **更新版本**：使用方式 A 可在 Docker 界面重新拉取镜像或配合 Watchtower 自动更新；使用方式 B 执行 `git pull && docker compose up -d --build`，数据卷不受影响。
 - **思源笔记连接**：容器内建议使用「直连思源内核 API (`siyuan_api`)」，地址填写 NAS/宿主机局域网 IP（如 `http://192.168.1.x:6806`）。
 - **外网访问安全**：已内置登录鉴权（PBKDF2 密码哈希 + `HttpOnly` 会话 Cookie + 登录防爆破锁定）。首次启动可通过页面向导初始化管理员账号，或在部署到公网前直接通过环境变量预设初始账号密码：`LIFEHUB_AUTH_USERNAME`（默认 `admin`）与 `LIFEHUB_AUTH_PASSWORD`；公网部署请务必配合 HTTPS 反向代理（如 Nginx / Caddy / Cloudflare）。
+
+## 鸿蒙 App 与华为 Push Kit
+
+鸿蒙 App 不登录网站账号。在 **系统设置 → 鸿蒙 App** 生成配对令牌，把 Life 站点地址（例如 `https://life.36xt.com:88`）和令牌填进 App。令牌只存在本机数据库，不要写入 Git，也不要发到日志里。
+
+App 使用 `Authorization: Bearer <配对令牌>` 调用：
+
+- `POST /api/app/device`：登记华为 Push Token
+- `GET /api/app/inbox`：提醒收件箱（新的在前）
+- `GET /api/app/gold`：现有 cTrader 行情状态 + 未平仓
+- `GET /api/app/stocks`：现有 IBKR 总览。`state` 为 `unconfigured`（未配置）、`sync_error`（同步失败，原有持仓仍返回）或 `empty`（已配置但没有账本）
+- `POST /api/app/test-push`：测试华为推送；Bark 仅在已开启时同时发送
+
+已登录的网站会话也可以打开这些接口。配对令牌不能访问其余 `/api` 接口。
+
+### AppGallery Connect 与设置里要填的值
+
+1. 在 [AppGallery Connect](https://developer.huawei.com/consumer/cn/service/josp/agc/index.html) 打开项目，开通 **Push Kit**。项目设置里的 **Project ID** 填到「Project ID」。
+2. 鸿蒙工程里的应用 `client_id` 用 AGC 应用信息里的值替换占位符。本仓库不提供真实 `client_id`。
+3. 在华为开发者联盟 **API 控制台**为同一项目创建服务账号密钥并下载 JSON（含 `project_id`、`key_id`、`sub_account`、`private_key`）。把 JSON 整段贴进「Client Secret」，或拆开填写：Client ID = `sub_account`，Key ID = `key_id`，Client Secret = 私钥 PEM。
+4. 打开「启用华为 Push Kit」。提醒、到期、成交等原本会发 Bark 的事件会同时写入收件箱；有已注册设备时再请求 Push Kit。Bark 与附加推送地址保持原样。
+5. 点击消息时期望打开提醒页：`action` 为 `lifehub.reminders`，`uri` 为 `lifehub://reminders`，`data.tab` 为 `reminders`。App 未注册对应 skill 时，华为会退回应用首页。
+
+### 服务与通讯未获批时的每日上限
+
+默认 category 是 `WORK`（服务与通讯中的工作事项 / 待办）。需要在 AGC 申请「通知消息自分类」里的服务与通讯权益。
+
+未获批时，Push Kit 会把通知按资讯营销 `MARKETING` 处理，本服务仍会发送，不会因为未获权益而在本地停发。中国大陆每个自然日、每台设备、每个应用的资讯营销上限是 **2 条**；具备《互联网新闻信息服务许可证》的新闻类应用是 **5 条**。测试按钮使用 `testMessage=true`，计入项目级测试消息（每个自然日最多 1000 条），不占用这 2 条设备配额。
+
+更细的填写步骤见 [`docs/harmonyos-app.md`](docs/harmonyos-app.md)。
