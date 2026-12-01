@@ -28,6 +28,8 @@ _PUSH_URL = "https://push-api.cloud.huawei.com/v3/{project_id}/messages:send"
 _JWT_AUD = "https://oauth-login.cloud.huawei.com/oauth2/v3/token"
 _JWT_TTL_SEC = 3600
 _TOKEN_BATCH = 500
+# Push Kit rejects testMessage requests that target more than 10 tokens.
+_TEST_TOKEN_BATCH = 10
 _jwt_cache: Dict[str, Tuple[str, int]] = {}
 
 
@@ -230,10 +232,11 @@ async def _post_batches(
     sent = 0
     errors: List[str] = []
     category_rejected = False
+    batch_size = _TEST_TOKEN_BATCH if test_message else _TOKEN_BATCH
     try:
         async with AsyncClient(**build_httpx_kwargs(15.0, "huawei_use_proxy", settings)) as client:
-            for start in range(0, len(tokens), _TOKEN_BATCH):
-                batch = tokens[start : start + _TOKEN_BATCH]
+            for start in range(0, len(tokens), batch_size):
+                batch = tokens[start : start + batch_size]
                 resp = await client.post(
                     url,
                     json=_notification_body(title, body, category, batch, test_message),

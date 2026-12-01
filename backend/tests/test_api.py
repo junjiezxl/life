@@ -3178,6 +3178,59 @@ class TestLifeHubAPI(unittest.TestCase):
         )
         self.assertEqual(anon.get("/api/app/inbox", headers=auth).status_code, 401)
 
+    def test_35_huawei_test_message_batches_at_most_ten_tokens(self):
+        import asyncio
+        from unittest.mock import patch
+
+        from app.services import huawei_push_service as hw
+
+        captured = []
+
+        class Resp:
+            status_code = 200
+
+            def json(self):
+                return {"code": "80000000", "msg": "Success"}
+
+        class Client:
+            def __init__(self, *args, **kwargs):
+                return None
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            async def post(self, url, json=None, headers=None):
+                captured.append((json or {}).get("target", {}).get("token") or [])
+                return Resp()
+
+        settings = {
+            "huawei_push_enabled": "1",
+            "huawei_project_id": "project-test",
+            "huawei_client_id": "sub-account-test",
+            "huawei_key_id": "key-test",
+            "huawei_client_secret": "-----BEGIN PRIVATE KEY-----\nunused\n-----END PRIVATE KEY-----\n",
+            "huawei_message_category": "MARKETING",
+            "huawei_use_proxy": "0",
+        }
+        tokens = [f"device-token-{index}" for index in range(11)]
+        with patch.object(hw, "AsyncClient", Client), patch.object(hw, "_cached_jwt", return_value="header.payload.sig"):
+            test_result = asyncio.run(
+                hw.send_huawei_message(settings, tokens, "测试", "内容", test_message=True)
+            )
+            self.assertTrue(test_result["ok"], test_result)
+            self.assertEqual([len(batch) for batch in captured], [10, 1])
+            self.assertTrue(all(len(batch) <= 10 for batch in captured))
+
+            captured.clear()
+            live_result = asyncio.run(
+                hw.send_huawei_message(settings, tokens, "提醒", "内容", test_message=False)
+            )
+        self.assertTrue(live_result["ok"], live_result)
+        self.assertEqual([len(batch) for batch in captured], [11])
+
 
 if __name__ == "__main__":
     unittest.main()
