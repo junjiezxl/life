@@ -1487,10 +1487,10 @@ export const SettingsView: React.FC<Props> = ({
           <label className="inline-flex items-center gap-2 font-medium cursor-pointer">
             <input
               type="checkbox"
-              checked={settings.ctrader_bark_push_enabled !== '0'}
+              checked={settings.ctrader_bark_push_enabled === '1'}
               onChange={(e) => updateField('ctrader_bark_push_enabled', e.target.checked ? '1' : '0')}
             />
-            <span>新成交订单通过 Bark 实时推送</span>
+            <span>每笔成交实时推送（默认关闭，改用下方每日早晨汇总）</span>
           </label>
           <label className="inline-flex items-center gap-2 font-medium cursor-pointer">
             <input
@@ -1718,6 +1718,61 @@ export const SettingsView: React.FC<Props> = ({
             <span>{ctraderTestResult.message}</span>
           </div>
         )}
+
+        <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-4 space-y-3">
+          <div>
+            <h4 className="text-xs font-semibold text-amber-950">
+              每日清晨交易汇总推送（冬令时 / 夏令时自动自适应）
+            </h4>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              严格按美东时间（18:00 开盘 → 次日 17:00 停盘）自适应换算：夏令时自动统计昨日 06:00 ~ 今日 05:00（默认 05:15 推送），冬令时自动统计昨日 07:00 ~ 今日 06:00（默认 06:15 推送），汇总整体盈亏与各模型明细。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-5 text-xs text-slate-700">
+            <label className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.ctrader_daily_summary_enabled !== '0'}
+                onChange={(e) => updateField('ctrader_daily_summary_enabled', e.target.checked ? '1' : '0')}
+              />
+              <span>开启每日早间收盘汇总推送（周二至周六清晨）</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.ctrader_daily_summary_skip_empty === '1'}
+                onChange={(e) => updateField('ctrader_daily_summary_skip_empty', e.target.checked ? '1' : '0')}
+              />
+              <span>当日 0 笔平仓时不发送推送</span>
+            </label>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-600">停盘后延迟推送（分钟）</label>
+              <input
+                type="number"
+                min={1}
+                max={240}
+                value={settings.ctrader_daily_summary_delay_min || '15'}
+                onChange={(e) => updateField('ctrader_daily_summary_delay_min', e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-600">可选固定早晨推送时刻（留空则按停盘后自动）</label>
+              <input
+                type="text"
+                value={settings.ctrader_daily_summary_fixed_time || ''}
+                onChange={(e) => updateField('ctrader_daily_summary_fixed_time', e.target.value)}
+                placeholder="留空自适应（或填 07:30）"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-mono"
+              />
+            </div>
+            <div className="flex items-end pb-1 text-[11px] text-slate-500">
+              <span>当前推送渠道：Bark + MeoW 双端同步</span>
+            </div>
+          </div>
+        </div>
 
         <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-4 space-y-3">
           <div>

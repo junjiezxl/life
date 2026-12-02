@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
+  BellOff,
   BellRing,
+  Calendar,
   Check,
   CheckCircle2,
   Copy,
@@ -20,6 +22,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import {
+  CTraderDailySummaryReport,
   CTraderMarketStatus,
   CTraderQuote,
   CTraderStats,
@@ -42,8 +45,15 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
   onNotify,
   onNavigateSettings,
 }) => {
-  const [subTab, setSubTab] = useState<'orders' | 'market' | 'audit'>('orders');
+  const [subTab, setSubTab] = useState<'orders' | 'daily' | 'market' | 'audit'>('orders');
   const [trades, setTrades] = useState<CTraderTrade[]>([]);
+  const [realtimePushOn, setRealtimePushOn] = useState<boolean>(false);
+  const [togglingPush, setTogglingPush] = useState<boolean>(false);
+  const [dailySummary, setDailySummary] = useState<CTraderDailySummaryReport | null>(null);
+  const [dailySessionDate, setDailySessionDate] = useState<string>('');
+  const [dailyAccount, setDailyAccount] = useState<string>('');
+  const [dailyLoading, setDailyLoading] = useState<boolean>(false);
+  const [dailySending, setDailySending] = useState<boolean>(false);
   const [fleetAudit, setFleetAudit] = useState<FleetAuditReport | null>(null);
   const [auditWindowDays, setAuditWindowDays] = useState<number>(90);
   const [auditAccount, setAuditAccount] = useState<string>('');
@@ -175,13 +185,68 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
     }
   };
 
+  const loadDailySummary = useCallback(
+    async (sDate = dailySessionDate, acct = dailyAccount) => {
+      setDailyLoading(true);
+      try {
+        const res = await api.getCTraderDailySummary(sDate, acct);
+        setDailySummary(res);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : '加载每日交易汇总失败');
+      } finally {
+        setDailyLoading(false);
+      }
+    },
+    [dailySessionDate, dailyAccount, onNotify],
+  );
+
+  const handleSendDailySummary = async (syncFirst: boolean) => {
+    setDailySending(true);
+    try {
+      const res = await api.sendCTraderDailySummary({
+        session_date: dailySessionDate,
+        account_id: dailyAccount,
+        push_notify: true,
+        sync_first: syncFirst,
+      });
+      setDailySummary(res.report);
+      if (syncFirst) {
+        await loadDeals();
+      }
+      onNotify(res.pushed ? `${res.notification_title}（已推送）` : `${res.notification_title}（未开启推送通道或已跳过）`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '发送每日交易汇总失败');
+    } finally {
+      setDailySending(false);
+    }
+  };
+
+  const handleToggleRealtimePush = async () => {
+    setTogglingPush(true);
+    const nextVal = !realtimePushOn;
+    try {
+      await api.updateSettings({ ctrader_bark_push_enabled: nextVal ? '1' : '0' });
+      setRealtimePushOn(nextVal);
+      onNotify(nextVal ? '已开启 cTrader 每笔成交实时推送' : '已关闭 cTrader 实时推送（改为每天早晨汇总推送）');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '切换推送开关失败');
+    } finally {
+      setTogglingPush(false);
+    }
+  };
+
   useEffect(() => {
     loadDeals();
     pollSyncStatus();
     loadFleetAudit(90, '');
+    loadDailySummary('', '');
+    api
+      .getSettings()
+      .then((cfg) => setRealtimePushOn(cfg.ctrader_bark_push_enabled === '1'))
+      .catch(() => {});
     const timer = window.setInterval(loadDeals, 15000);
     return () => window.clearInterval(timer);
-  }, [loadDeals, pollSyncStatus, loadFleetAudit]);
+  }, [loadDeals, pollSyncStatus, loadFleetAudit, loadDailySummary]);
 
   useEffect(() => {
     if (!syncStatus?.running) return;
@@ -590,6 +655,19 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => {
+                setSubTab('daily');
+                loadDailySummary(dailySessionDate, dailyAccount);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                subTab === 'daily' ? 'bg-sky-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              每日汇总
+            </button>
+            <button
+              type="button"
               onClick={() => setSubTab('market')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
                 subTab === 'market' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'
@@ -649,6 +727,20 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
               </button>
             </>
           )}
+          <button
+            type="button"
+            disabled={togglingPush}
+            onClick={handleToggleRealtimePush}
+            title="开启或关闭每笔成交的实时消息推送（默认关闭，改由每日早晨自适应汇总推送）"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition cursor-pointer ${
+              realtimePushOn
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {realtimePushOn ? <BellRing className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5 text-slate-400" />}
+            <span>实时推送：{realtimePushOn ? '开' : '已关'}</span>
+          </button>
           <button
             type="button"
             onClick={onNavigateSettings}
@@ -1294,6 +1386,252 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
               )}
             </>
           )}
+        </div>
+      ) : subTab === 'daily' ? (
+        <div className="space-y-4">
+          {/* Daily Session Header & Controls */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                    <Calendar className="h-4 w-4 text-emerald-600" />
+                    每日清晨交易汇总（昨日开盘 → 今日停盘）
+                  </h3>
+                  {dailySummary?.window && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        dailySummary.window.is_dst
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-sky-100 text-sky-800'
+                      }`}
+                    >
+                      {dailySummary.window.season_label || (dailySummary.window.is_dst ? '夏令时 EDT' : '冬令时 EST')}
+                    </span>
+                  )}
+                  {dailySummary?.window && !dailySummary.window.is_trading_day && (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      非交易结算日（周末休市）
+                    </span>
+                  )}
+                </div>
+                {dailySummary?.window ? (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    北京时间区间：<span className="font-mono font-medium text-slate-700">{dailySummary.window.open_bjt}</span> ~{' '}
+                    <span className="font-mono font-medium text-slate-700">{dailySummary.window.close_bjt}</span>
+                    <span className="mx-1.5 text-slate-300">|</span>
+                    美东：<span className="font-mono">{dailySummary.window.open_ny}</span> ~{' '}
+                    <span className="font-mono">{dailySummary.window.close_ny}</span>
+                    <span className="mx-1.5 text-slate-300">|</span>
+                    自动推送：<span className="font-mono font-medium text-emerald-700">{dailySummary.window.trigger_bjt}</span>
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    按美东 18:00 开盘 → 次日 17:00 停盘自动切换夏令时（06:00→05:00）与冬令时（07:00→06:00）。
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  value={dailySessionDate || dailySummary?.window.bjt_settle_date || ''}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setDailySessionDate(nextDate);
+                    loadDailySummary(nextDate, dailyAccount);
+                  }}
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                />
+                {(() => {
+                  const acctIds = Array.from(new Set(trades.map((t) => t.account_id).filter(Boolean)));
+                  if (acctIds.length === 0) return null;
+                  return (
+                    <select
+                      value={dailyAccount}
+                      onChange={(e) => {
+                        const nextAcct = e.target.value;
+                        setDailyAccount(nextAcct);
+                        loadDailySummary(dailySessionDate, nextAcct);
+                      }}
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                    >
+                      <option value="">全部 cTrader 账户</option>
+                      {acctIds.map((a) => (
+                        <option key={a} value={a}>
+                          账户 {a}
+                        </option>
+                      ))}
+                    </select>
+                  );
+                })()}
+                <button
+                  type="button"
+                  disabled={dailyLoading}
+                  onClick={() => loadDailySummary(dailySessionDate, dailyAccount)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${dailyLoading ? 'animate-spin' : ''}`} />
+                  刷新汇总
+                </button>
+                <button
+                  type="button"
+                  disabled={dailySending}
+                  onClick={() => handleSendDailySummary(false)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <BellRing className="h-3.5 w-3.5" />
+                  仅推送当前
+                </button>
+                <button
+                  type="button"
+                  disabled={dailySending}
+                  onClick={() => handleSendDailySummary(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <BellRing className="h-3.5 w-3.5" />
+                  {dailySending ? '同步推送中...' : '同步成交并推送日报'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {dailyLoading && !dailySummary ? (
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-8 text-center text-xs text-slate-500">
+              正在加载每日交易汇总...
+            </div>
+          ) : dailySummary ? (
+            <>
+              {/* Overall KPI Cards */}
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
+                  <div className="text-[11px] font-medium text-slate-500">本交易日净盈亏</div>
+                  <div
+                    className={`mt-1 text-xl font-bold font-mono ${
+                      dailySummary.overall.net >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                    }`}
+                  >
+                    {dailySummary.overall.net >= 0
+                      ? `+$${dailySummary.overall.net.toFixed(2)}`
+                      : `-$${Math.abs(dailySummary.overall.net).toFixed(2)}`}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    毛利 {dailySummary.overall.gross >= 0 ? '+' : ''}${dailySummary.overall.gross.toFixed(2)} · 佣/息 $
+                    {(dailySummary.overall.comm + dailySummary.overall.swap).toFixed(2)}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
+                  <div className="text-[11px] font-medium text-slate-500">成交与胜率</div>
+                  <div className="mt-1 text-xl font-bold text-slate-900 font-mono">
+                    {dailySummary.overall.trades} 笔 · {dailySummary.overall.wr_pct}%
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    {dailySummary.overall.wins} 胜 / {dailySummary.overall.losses} 负 · 活跃模型{' '}
+                    {dailySummary.overall.active_model_count} 个
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
+                  <div className="text-[11px] font-medium text-slate-500">Profit Factor 与回撤</div>
+                  <div className="mt-1 text-xl font-bold text-slate-900 font-mono">
+                    PF {dailySummary.overall.pf}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    逐笔回撤 ${dailySummary.overall.tr_dd.toFixed(2)} · 日内回撤 ${dailySummary.overall.day_dd.toFixed(2)}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
+                  <div className="text-[11px] font-medium text-slate-500">手数与账户状态</div>
+                  <div className="mt-1 text-xl font-bold text-slate-900 font-mono">
+                    {dailySummary.overall.total_lots.toFixed(2)} 手
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    当前持仓 {dailySummary.overall.open_position_count} 笔 ({dailySummary.overall.open_position_lots.toFixed(2)} 手)
+                    {dailySummary.overall.latest_balance != null &&
+                      ` · 余额 $${dailySummary.overall.latest_balance.toFixed(2)}`}
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Model Breakdown Table */}
+              <div className="rounded-2xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
+                <div className="border-b border-slate-100 px-4 py-3 flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-800">
+                    各模型交易明细（按净盈亏排序，共 {dailySummary.models.length} 个活跃模型）
+                  </h4>
+                  <span className="text-[11px] text-slate-400 font-mono">
+                    结算日 {dailySummary.window.bjt_settle_date}（NY {dailySummary.window.ny_session_date}）
+                  </span>
+                </div>
+                {dailySummary.models.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    该交易日区间（{dailySummary.window.open_bjt} ~ {dailySummary.window.close_bjt}）暂无已平仓成交记录。
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50/80 text-[11px] text-slate-500 border-b border-slate-100">
+                        <tr>
+                          <th className="px-4 py-2.5 font-medium">模型 / 标签</th>
+                          <th className="px-3 py-2.5 font-medium text-right">笔数 (胜/负)</th>
+                          <th className="px-3 py-2.5 font-medium text-right">胜率</th>
+                          <th className="px-3 py-2.5 font-medium text-right">PF</th>
+                          <th className="px-3 py-2.5 font-medium text-right">手数</th>
+                          <th className="px-3 py-2.5 font-medium text-right">毛利</th>
+                          <th className="px-3 py-2.5 font-medium text-right">佣金 / 隔夜息</th>
+                          <th className="px-3 py-2.5 font-medium text-right">净盈亏</th>
+                          <th className="px-4 py-2.5 font-medium text-right">逐笔回撤</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {dailySummary.models.map((m) => (
+                          <tr key={`${m.engine_code}-${m.label}`} className="hover:bg-slate-50/60">
+                            <td className="px-4 py-2.5">
+                              <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                                {m.engine_code && (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
+                                    {m.engine_code}
+                                  </span>
+                                )}
+                                <span>{m.name || m.label}</span>
+                              </div>
+                              {m.label && m.label !== m.name && (
+                                <div className="text-[10px] font-mono text-slate-400 mt-0.5">{m.label}</div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono text-slate-700">
+                              {m.trades} <span className="text-[10px] text-slate-400">({m.wins}/{m.losses})</span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono text-slate-700">{m.wr_pct}%</td>
+                            <td className="px-3 py-2.5 text-right font-mono text-slate-700">{m.pf}</td>
+                            <td className="px-3 py-2.5 text-right font-mono text-slate-700">{m.total_lots.toFixed(2)}</td>
+                            <td className="px-3 py-2.5 text-right font-mono text-slate-600">
+                              {m.gross >= 0 ? '+' : ''}${m.gross.toFixed(2)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono text-slate-500">
+                              ${(m.comm + m.swap).toFixed(2)}
+                            </td>
+                            <td
+                              className={`px-3 py-2.5 text-right font-mono font-bold ${
+                                m.net >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                              }`}
+                            >
+                              {m.net >= 0 ? `+$${m.net.toFixed(2)}` : `-$${Math.abs(m.net).toFixed(2)}`}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-500">
+                              ${m.tr_dd.toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : null}
         </div>
       ) : (
         <>

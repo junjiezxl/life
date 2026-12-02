@@ -530,6 +530,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload || {}),
     }),
+  getCTraderDailySummary: (sessionDate = '', accountId = '') => {
+    const qs = new URLSearchParams();
+    if (sessionDate) qs.set('session_date', sessionDate);
+    if (accountId) qs.set('account_id', accountId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<import('./types').CTraderDailySummaryReport>(`/api/ctrader/daily-summary${suffix}`);
+  },
+  sendCTraderDailySummary: (payload?: {
+    session_date?: string;
+    account_id?: string;
+    push_notify?: boolean;
+    sync_first?: boolean;
+  }) =>
+    request<import('./types').CTraderDailySummarySendResponse>('/api/ctrader/daily-summary/send', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
   getCTraderAuthorizeUrl: (redirectUri: string, scope: 'accounts' | 'trading' = 'accounts') =>
     request<{ ok: boolean; url: string }>(
       `/api/ctrader/oauth/authorize-url?redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent(scope)}`,

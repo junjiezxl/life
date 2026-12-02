@@ -1255,7 +1255,7 @@ async def sync_ctrader_deals(
             if (
                 should_push
                 and inserted_deals
-                and cfg.get("ctrader_bark_push_enabled", "1") != "0"
+                and cfg.get("ctrader_bark_push_enabled", "0") == "1"
                 and has_any_push_channel(cfg)
             ):
                 _sync_state["phase"] = "pushing_bark"

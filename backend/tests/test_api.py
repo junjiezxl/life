@@ -3231,6 +3231,109 @@ class TestLifeHubAPI(unittest.TestCase):
         self.assertTrue(live_result["ok"], live_result)
         self.assertEqual([len(batch) for batch in captured], [11])
 
+    def test_35_ctrader_daily_summary_dst_and_realtime_switch(self) -> None:
+        """Verify cTrader realtime push defaults OFF with toggle, DST-adaptive open/close bounds, per-model & overall daily summary."""
+        from datetime import datetime
+        from unittest.mock import AsyncMock, patch
+        from zoneinfo import ZoneInfo
+        from app.db import DEFAULT_SETTINGS, get_conn, now_iso, update_settings
+        from app.services import fleet_audit_service
+
+        # 1. Default setting has realtime per-deal push disabled and daily summary enabled
+        self.assertEqual(DEFAULT_SETTINGS["ctrader_bark_push_enabled"], "0")
+        self.assertEqual(DEFAULT_SETTINGS["ctrader_daily_summary_enabled"], "1")
+
+        # 2. DST adaptation: Summer EDT (2026-07-15 morning BJT) vs Winter EST (2026-12-02 morning BJT)
+        win_summer = fleet_audit_service.get_trading_session_window(session_date="2026-07-15")
+        self.assertTrue(win_summer["is_dst"])
+        self.assertEqual(win_summer["open_bjt"], "2026-07-14 06:00")
+        self.assertEqual(win_summer["close_bjt"], "2026-07-15 05:00")
+        self.assertEqual(win_summer["trigger_bjt"], "2026-07-15 05:15")
+
+        win_winter = fleet_audit_service.get_trading_session_window(session_date="2026-12-02")
+        self.assertFalse(win_winter["is_dst"])
+        self.assertEqual(win_winter["open_bjt"], "2026-12-01 07:00")
+        self.assertEqual(win_winter["close_bjt"], "2026-12-02 06:00")
+        self.assertEqual(win_winter["trigger_bjt"], "2026-12-02 06:15")
+
+        # 3. Seed closed deals: 2 inside 2026-12-01 07:00 ~ 2026-12-02 06:00 BJT, 1 strictly outside (before 07:00 open)
+        sh_tz = ZoneInfo("Asia/Shanghai")
+        ts = now_iso()
+
+        def _ms(y, m, d, hh, mm):
+            return int(datetime(y, m, d, hh, mm, tzinfo=sh_tz).timestamp() * 1000)
+
+        with get_conn() as conn:
+            conn.execute("DELETE FROM ctrader_deals")
+            deals = [
+                # Trade A (inside): zs100301 closed at 2026-12-01 15:30 BJT (+$25.00)
+                ("DS1_O", "OS1", "PS1", "ACT1", 1, "XAUUSD", "BUY", 0.03, 2650.0, 0.0, 0.0, 0.0, 0.0, "FILLED", "zs100301", "", "2026-12-01T14:00:00", _ms(2026, 12, 1, 14, 0), 0, 0.0, 0.0, 0.0, 0.0, "", "{}", ts),
+                ("DS1_C", "OCS1", "PS1", "ACT1", 1, "XAUUSD", "SELL", 0.03, 2658.0, -0.18, 0.0, 25.18, 25.0, "FILLED", "zs100301", "", "2026-12-01T15:30:00", _ms(2026, 12, 1, 15, 30), 1, 2650.0, 0.0, 0.0, 10525.0, "", "{}", ts),
+                # Trade B (inside, near close): zs150101 closed at 2026-12-02 05:45 BJT (-$10.00)
+                ("DS2_O", "OS2", "PS2", "ACT1", 1, "XAUUSD", "SELL", 0.02, 2660.0, 0.0, 0.0, 0.0, 0.0, "FILLED", "zs150101", "", "2026-12-02T01:00:00", _ms(2026, 12, 2, 1, 0), 0, 0.0, 0.0, 0.0, 0.0, "", "{}", ts),
+                ("DS2_C", "OCS2", "PS2", "ACT1", 1, "XAUUSD", "BUY", 0.02, 2665.0, -0.12, -0.20, -9.68, -10.0, "FILLED", "zs150101", "", "2026-12-02T05:45:00", _ms(2026, 12, 2, 5, 45), 1, 2660.0, 0.0, 0.0, 10515.0, "", "{}", ts),
+                # Trade C (outside): closed at 2026-12-01 06:50 BJT (before 07:00 Winter open!) -> MUST NOT count
+                ("DS3_O", "OS3", "PS3", "ACT1", 1, "XAUUSD", "BUY", 0.02, 2640.0, 0.0, 0.0, 0.0, 0.0, "FILLED", "zs140101", "", "2026-12-01T06:10:00", _ms(2026, 12, 1, 6, 10), 0, 0.0, 0.0, 0.0, 0.0, "", "{}", ts),
+                ("DS3_C", "OCS3", "PS3", "ACT1", 1, "XAUUSD", "SELL", 0.02, 2670.0, -0.12, 0.0, 60.12, 60.0, "FILLED", "zs140101", "", "2026-12-01T06:50:00", _ms(2026, 12, 1, 6, 50), 1, 2640.0, 0.0, 0.0, 10500.0, "", "{}", ts),
+            ]
+            conn.executemany(
+                """INSERT INTO ctrader_deals
+                (deal_id, order_id, position_id, account_id, symbol_id, symbol_name, side, volume, price,
+                 commission, swap, gross_profit, net_profit, status, label, comment, executed_at, execution_ms,
+                 is_closing, entry_price, stop_loss, take_profit, account_balance, pushed_at, raw_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                deals,
+            )
+
+        r_get = self.client.get("/api/ctrader/daily-summary?session_date=2026-12-02")
+        self.assertEqual(r_get.status_code, 200, r_get.text)
+        rep = r_get.json()
+        self.assertEqual(rep["overall"]["trades"], 2)
+        self.assertEqual(rep["overall"]["wins"], 1)
+        self.assertEqual(rep["overall"]["losses"], 1)
+        self.assertAlmostEqual(rep["overall"]["net"], 15.0, places=2)
+        self.assertAlmostEqual(rep["overall"]["pf"], 2.5, places=2)
+        self.assertEqual(rep["overall"]["latest_balance"], 10515.0)
+        self.assertEqual(len(rep["models"]), 2)
+        self.assertEqual(rep["models"][0]["engine_code"], "1003")
+        self.assertAlmostEqual(rep["models"][0]["net"], 25.0, places=2)
+        self.assertEqual(rep["models"][1]["engine_code"], "1501")
+        self.assertAlmostEqual(rep["models"][1]["net"], -10.0, places=2)
+
+        update_settings(
+            {
+                "bark_enabled": "1",
+                "bark_device_key": "",
+                "extra_push_enabled": "1",
+                "extra_push_urls": "https://api.chuckfang.com/f6281445/",
+            }
+        )
+
+        class _OkResp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"status": 200}
+
+        with patch("app.services.bark_service.httpx.AsyncClient.post", new=AsyncMock(return_value=_OkResp())) as mock_push:
+            r_send = self.client.post("/api/ctrader/daily-summary/send", json={"session_date": "2026-12-02", "push_notify": True})
+            self.assertEqual(r_send.status_code, 200, r_send.text)
+            sj = r_send.json()
+            self.assertTrue(sj["pushed"])
+            self.assertEqual(mock_push.call_count, 1)
+            msg_json = mock_push.call_args.kwargs["json"]
+            self.assertIn("2026-12-02", msg_json["title"])
+            self.assertIn("+$15.00", msg_json["title"])
+            self.assertIn("冬令时 EST", msg_json["msg"])
+            self.assertIn("1003", msg_json["msg"])
+            self.assertIn("1501", msg_json["msg"])
+            self.assertNotIn("1401", msg_json["msg"])
+
+        with get_conn() as conn:
+            conn.execute("DELETE FROM ctrader_deals")
+        update_settings({"bark_enabled": "0"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .db import get_all_settings, get_conn, init_db, now_iso, reset_all_data, update_settings
 from .models import (
+    CTraderDailySummaryRequest,
     CTraderMarketActionRequest,
     CTraderOAuthExchangeRequest,
     CTraderOAuthRefreshRequest,
@@ -94,8 +95,11 @@ from .services.ctrader_service import (
 )
 from .services.fleet_audit_service import (
     SHANGHAI_TZ,
+    compute_daily_session_summary,
     compute_fleet_audit,
+    get_trading_session_window,
     run_fleet_audit_and_notify,
+    send_daily_session_summary,
 )
 from .services.ctrader_oauth_service import (
     build_authorize_url,
@@ -709,6 +713,41 @@ async def _fleet_audit_weekly_loop() -> None:
         await asyncio.sleep(600.0)
 
 
+async def _ctrader_daily_summary_loop() -> None:
+    await asyncio.sleep(35.0)
+    while True:
+        try:
+            settings = get_all_settings()
+            if settings.get("ctrader_daily_summary_enabled", "1") == "1":
+                now_sh = datetime.now(SHANGHAI_TZ)
+                delay_min = int(settings.get("ctrader_daily_summary_delay_min") or "15")
+                fixed_time = (settings.get("ctrader_daily_summary_fixed_time") or "").strip()
+                win = get_trading_session_window(
+                    ref_now_bjt=now_sh,
+                    delay_min=delay_min,
+                    fixed_time=fixed_time,
+                    walk_back_to_trading_day=False,
+                )
+                now_ms = int(now_sh.timestamp() * 1000)
+                trig_ms = int(win["trigger_ms"])
+                last_sess = (settings.get("ctrader_daily_summary_last_session") or "").strip()
+                if (
+                    win["is_trading_day"]
+                    and trig_ms <= now_ms <= trig_ms + 6 * 3600 * 1000
+                    and last_sess != win["ny_session_date"]
+                ):
+                    has_ct = bool((settings.get("ctrader_access_token") or "").strip())
+                    await send_daily_session_summary(
+                        session_date=win["bjt_settle_date"],
+                        push_notify=True,
+                        sync_first=has_ct,
+                        record_session=True,
+                    )
+        except Exception:
+            pass
+        await asyncio.sleep(60.0)
+
+
 @app.on_event("startup")
 async def on_startup() -> None:
     init_db(seed_demo=True)
@@ -717,6 +756,7 @@ async def on_startup() -> None:
     asyncio.create_task(_ctrader_auto_sync_loop())
     asyncio.create_task(_ctrader_token_auto_refresh_loop())
     asyncio.create_task(_fleet_audit_weekly_loop())
+    asyncio.create_task(_ctrader_daily_summary_loop())
     asyncio.create_task(_ib_gateway_loop())
     asyncio.create_task(_startup_update_notify_task())
     asyncio.create_task(_startup_legacy_deals_repair_task())
@@ -823,6 +863,32 @@ async def api_ctrader_fleet_audit_run(payload: Optional[FleetAuditRunRequest] = 
             account_id=req.account_id,
             push_notify=req.push_notify,
             sync_first=req.sync_first,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc).strip() or repr(exc)) from exc
+
+
+@app.get("/api/ctrader/daily-summary")
+def api_ctrader_daily_summary(
+    session_date: str = "",
+    account_id: str = "",
+) -> Dict[str, Any]:
+    try:
+        return compute_daily_session_summary(session_date=session_date, account_id=account_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"日期格式无效：{exc}") from exc
+
+
+@app.post("/api/ctrader/daily-summary/send")
+async def api_ctrader_daily_summary_send(payload: Optional[CTraderDailySummaryRequest] = None) -> Dict[str, Any]:
+    req = payload or CTraderDailySummaryRequest()
+    try:
+        return await send_daily_session_summary(
+            session_date=req.session_date,
+            account_id=req.account_id,
+            push_notify=req.push_notify,
+            sync_first=req.sync_first,
+            record_session=False,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc).strip() or repr(exc)) from exc

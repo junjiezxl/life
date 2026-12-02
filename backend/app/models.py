@@ -298,6 +298,10 @@ class SettingsUpdateRequest(BaseModel):
     ctrader_auto_sync_enabled: Optional[str] = None
     ctrader_sync_interval_sec: Optional[str] = None
     ctrader_bark_push_enabled: Optional[str] = None
+    ctrader_daily_summary_enabled: Optional[str] = None
+    ctrader_daily_summary_delay_min: Optional[str] = None
+    ctrader_daily_summary_fixed_time: Optional[str] = None
+    ctrader_daily_summary_skip_empty: Optional[str] = None
     ctrader_market_enabled: Optional[str] = None
     ctrader_market_symbols: Optional[str] = None
     ctrader_market_api_token: Optional[str] = None
@@ -335,6 +339,13 @@ class SettingsUpdateRequest(BaseModel):
 
 class FleetAuditRunRequest(BaseModel):
     window_days: Optional[int] = Field(None, ge=0, le=3650)
+    account_id: str = ""
+    push_notify: bool = True
+    sync_first: bool = False
+
+
+class CTraderDailySummaryRequest(BaseModel):
+    session_date: str = ""
     account_id: str = ""
     push_notify: bool = True
     sync_first: bool = False

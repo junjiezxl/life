@@ -89,7 +89,12 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "ctrader_environment": "demo",
     "ctrader_auto_sync_enabled": "0",
     "ctrader_sync_interval_sec": "60",
-    "ctrader_bark_push_enabled": "1",
+    "ctrader_bark_push_enabled": "0",
+    "ctrader_daily_summary_enabled": "1",
+    "ctrader_daily_summary_delay_min": "15",
+    "ctrader_daily_summary_fixed_time": "",
+    "ctrader_daily_summary_skip_empty": "0",
+    "ctrader_daily_summary_last_session": "",
     "ctrader_market_enabled": "1",
     "ctrader_market_symbols": "XAUUSD,EURUSD",
     "ctrader_market_api_token": "",
@@ -739,6 +744,18 @@ def init_db(seed_demo: bool = True) -> None:
             conn.execute(
                 "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                 (k, v, ts),
+            )
+
+        # One-time migration: turn off legacy real-time per-deal cTrader Bark push in favor of daily summary
+        mig_row = conn.execute("SELECT value FROM settings WHERE key = 'ctrader_realtime_push_defaulted_off_v1'").fetchone()
+        if not mig_row:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('ctrader_bark_push_enabled', '0', ?)",
+                (ts,),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('ctrader_realtime_push_defaulted_off_v1', '1', ?)",
+                (ts,),
             )
 
         # Migrate legacy per-module proxy URLs into global_proxy_url if not yet populated

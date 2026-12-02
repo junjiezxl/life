@@ -374,6 +374,50 @@ export interface FleetAuditRunResponse {
   report: FleetAuditReport;
 }
 
+export interface CTraderDailySessionWindow {
+  ny_session_date: string;
+  bjt_settle_date: string;
+  is_trading_day: boolean;
+  is_dst: boolean;
+  season_short: string;
+  season_label: string;
+  open_bjt: string;
+  close_bjt: string;
+  open_ny: string;
+  close_ny: string;
+  trigger_bjt: string;
+}
+
+export interface CTraderDailyModelRow extends FleetAuditEngineMetrics {
+  label: string;
+  engine_code: string;
+  name: string;
+  total_lots: number;
+}
+
+export interface CTraderDailySummaryReport {
+  generated_at: string;
+  account_id: string;
+  accounts: string[];
+  window: CTraderDailySessionWindow;
+  overall: FleetAuditEngineMetrics & {
+    total_lots: number;
+    latest_balance: number;
+    open_position_count: number;
+    open_position_lots: number;
+    active_model_count: number;
+  };
+  models: CTraderDailyModelRow[];
+}
+
+export interface CTraderDailySummarySendResponse {
+  ok: boolean;
+  pushed: boolean;
+  notification_title: string;
+  notification_body: string;
+  report: CTraderDailySummaryReport;
+}
+
 export interface CTraderSyncStatus {
   running: boolean;
   mode: string;
