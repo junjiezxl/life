@@ -248,7 +248,7 @@ export interface CTraderDealsResponse {
   stats: CTraderStats;
 }
 
-export interface FleetAuditEngineMetrics {
+export interface CTraderTradeMetrics {
   trades: number;
   wins: number;
   losses: number;
@@ -267,113 +267,6 @@ export interface FleetAuditEngineMetrics {
   last_trade_at: string;
 }
 
-export interface FleetAuditBenchmarkSlice {
-  n: number;
-  wr: number;
-  pf: number;
-  net: number;
-  dd?: number;
-  day_dd?: number;
-}
-
-export interface FleetAuditEngineItem {
-  code: string;
-  name: string;
-  expected_label: string;
-  expected_lots: number;
-  enabled: boolean;
-  exempt: boolean;
-  forward: FleetAuditEngineMetrics;
-  observed_lots: number[];
-  lot_ok: boolean;
-  baseline_2y: FleetAuditBenchmarkSlice;
-  baseline_5y: FleetAuditBenchmarkSlice;
-  wr_delta_2y: number | null;
-  status: 'ok' | 'warn' | 'critical' | 'insufficient' | 'idle' | 'disabled_ok';
-  reasons: string[];
-}
-
-export interface FleetAuditAlertItem {
-  code: string;
-  name: string;
-  severity: 'warn' | 'critical';
-  trades: number;
-  wr_pct: number;
-  pf: number;
-  net: number;
-  cur_loss_streak: number;
-  baseline_wr_2y: number;
-  baseline_pf_2y: number;
-  reasons: string[];
-}
-
-export interface FleetAuditLogItem {
-  id: number;
-  run_type: string;
-  window_days: number;
-  account_id: string;
-  total_trades: number;
-  active_engines_seen: number;
-  overall_pf: number;
-  overall_wr: number;
-  overall_net: number;
-  alert_count: number;
-  critical_count: number;
-  warn_count: number;
-  summary_text: string;
-  pushed: number;
-  created_at: string;
-}
-
-export interface FleetAuditReport {
-  generated_at: string;
-  window_days: number;
-  cutoff_date: string;
-  account_id: string;
-  accounts: string[];
-  thresholds: {
-    min_trades: number;
-    pf_warn: number;
-    pf_critical: number;
-    wr_drop_warn: number;
-    wr_drop_critical: number;
-    max_loss_streak: number;
-  };
-  portfolio_benchmark: {
-    series_code: string;
-    version: string;
-    active_count: number;
-    total_quota_lots: number;
-    y5: FleetAuditBenchmarkSlice;
-    y2: FleetAuditBenchmarkSlice;
-  };
-  portfolio_forward: FleetAuditEngineMetrics;
-  active_engines_total: number;
-  active_engines_seen: number;
-  status_counts: Record<string, number>;
-  compliance: {
-    lot_mismatches: Array<{ code: string; expected: number; observed: number[] }>;
-    non_zs_labels: string[];
-    disabled_2105_trades: number;
-    other_unmatched_trades: number;
-  };
-  alerts: FleetAuditAlertItem[];
-  alert_count: number;
-  critical_count: number;
-  warn_count: number;
-  engines: FleetAuditEngineItem[];
-  logs: FleetAuditLogItem[];
-}
-
-export interface FleetAuditRunResponse {
-  ok: boolean;
-  run_type: string;
-  pushed: boolean;
-  notification_title: string;
-  notification_body: string;
-  report: FleetAuditReport;
-}
-
 export interface CTraderDailySessionWindow {
   ny_session_date: string;
   bjt_settle_date: string;
@@ -388,7 +281,7 @@ export interface CTraderDailySessionWindow {
   trigger_bjt: string;
 }
 
-export interface CTraderDailyModelRow extends FleetAuditEngineMetrics {
+export interface CTraderDailyModelRow extends CTraderTradeMetrics {
   label: string;
   engine_code: string;
   name: string;
@@ -400,7 +293,7 @@ export interface CTraderDailySummaryReport {
   account_id: string;
   accounts: string[];
   window: CTraderDailySessionWindow;
-  overall: FleetAuditEngineMetrics & {
+  overall: CTraderTradeMetrics & {
     total_lots: number;
     latest_balance: number;
     open_position_count: number;

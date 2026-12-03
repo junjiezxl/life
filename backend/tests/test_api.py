@@ -2743,104 +2743,6 @@ class TestLifeHubAPI(unittest.TestCase):
             ibgw_service.reset_gateway_state_for_test()
             update_settings({"ibgw_enabled": "0", "ibgw_port": "4002", "ibgw_trading_mode": "paper", "bark_enabled": "0"})
 
-    def test_33_zs500400_fleet_audit_and_weekly_push(self) -> None:
-        """Verify zs500400 21-engine forward audit, lot/disabled compliance, bleed alerts, and Bark/MeoW push."""
-        from datetime import datetime, timedelta
-        from unittest.mock import AsyncMock, patch
-        from app.db import get_conn, now_iso, update_settings
-
-        ts = now_iso()
-        now_dt = datetime.now()
-        with get_conn() as conn:
-            conn.execute("DELETE FROM ctrader_deals")
-            conn.execute("DELETE FROM fleet_audit_logs")
-
-            rows = []
-            seq = 1
-
-            def _add_pos(label: str, lots: float, net_list: list[float]):
-                nonlocal seq
-                for pnl in net_list:
-                    seq += 1
-                    exec_t = (now_dt - timedelta(days=2, hours=seq)).strftime("%Y-%m-%d %H:%M:%S")
-                    ms = int((now_dt - timedelta(days=2, hours=seq)).timestamp() * 1000)
-                    pid = f"P{seq}"
-                    # Opening + closing deal matching group_deals_into_trades (opening deal has entry_price=0)
-                    rows.append((f"D{seq}_O", f"O{seq}", pid, "ACT1", 1, "XAUUSD", "BUY", lots, 2650.0, 0.0, 0.0, 0.0, 0.0, "FILLED", label, "", exec_t, ms, 0, 0.0, 0.0, 0.0, 10000.0, "", "{}", ts))
-                    rows.append((f"D{seq}_C", f"OC{seq}", pid, "ACT1", 1, "XAUUSD", "SELL", lots, 2655.0, -0.06, 0.0, round(pnl + 0.06, 2), round(pnl, 2), "FILLED", label, "", exec_t, ms + 60000, 1, 2650.0, 0.0, 0.0, 10000.0 + pnl, "", "{}", ts))
-
-            # 1) Healthy 1003 (0.03L, 8 trades, 6W/2L -> PF ~ 3.0)
-            _add_pos("zs100301", 0.03, [12.0, 10.0, -4.0, 11.0, 9.0, -4.0, 8.0, 10.0])
-            # 2) Healthy low-WR trend-runner 1501 (0.02L, 8 trades, 3W/5L -> WR=37.5% vs 30.2% baseline, high payoff PF=3.0 -> must NOT false alarm!)
-            _add_pos("zs150101", 0.02, [-8.0, -8.0, 40.0, -8.0, -8.0, 42.0, -8.0, 38.0])
-            # 3) Bleeding 1201 (0.01L, 8 trades, 2W/6L -> PF < 0.85, Net < 0 -> MUST trigger critical bleed alert!)
-            _add_pos("zs120101", 0.01, [5.0, -10.0, 4.0, -12.0, -11.0, -10.0, -9.0, -8.0])
-            # 4) Disabled 2105 accidental trade -> MUST trigger critical compliance alert!
-            _add_pos("zs210501", 0.01, [-5.0])
-            # 5) Quota mismatch on 1401 (0.05L instead of 0.02L) -> MUST flag lot mismatch!
-            _add_pos("zs140101", 0.05, [20.0, 18.0])
-
-            conn.executemany(
-                """INSERT INTO ctrader_deals
-                (deal_id, order_id, position_id, account_id, symbol_id, symbol_name, side, volume, price,
-                 commission, swap, gross_profit, net_profit, status, label, comment, executed_at, execution_ms,
-                 is_closing, entry_price, stop_loss, take_profit, account_balance, pushed_at, raw_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                rows,
-            )
-
-        update_settings(
-            {
-                "fleet_audit_enabled": "1",
-                "fleet_audit_window_days": "90",
-                "fleet_audit_min_trades": "8",
-                "fleet_audit_pf_warn": "1.10",
-                "fleet_audit_pf_critical": "0.85",
-                "bark_enabled": "1",
-                "bark_device_key": "",
-                "extra_push_enabled": "1",
-                "extra_push_urls": "https://api.chuckfang.com/f6281445/",
-            }
-        )
-
-        # Inspect GET /api/ctrader/fleet-audit
-        r_get = self.client.get("/api/ctrader/fleet-audit?window_days=90")
-        self.assertEqual(r_get.status_code, 200, r_get.text)
-        rep = r_get.json()
-        self.assertEqual(len(rep["engines"]), 22)  # 21 active + 2105 disabled control
-        by_code = {e["code"]: e for e in rep["engines"]}
-        self.assertEqual(by_code["1003"]["status"], "ok")
-        self.assertEqual(by_code["1501"]["status"], "ok")
-        self.assertEqual(by_code["1201"]["status"], "critical")
-        self.assertEqual(by_code["2105"]["status"], "critical")
-        self.assertEqual(rep["compliance"]["disabled_2105_trades"], 1)
-        self.assertEqual(len(rep["compliance"]["lot_mismatches"]), 1)
-        self.assertEqual(rep["compliance"]["lot_mismatches"][0]["code"], "1401")
-
-        class _OkResp:
-            def raise_for_status(self):
-                return None
-
-            def json(self):
-                return {"status": 200}
-
-        with patch("app.services.bark_service.httpx.AsyncClient.post", new=AsyncMock(return_value=_OkResp())) as mock_push:
-            r_run = self.client.post("/api/ctrader/fleet-audit/run", json={"window_days": 90, "push_notify": True, "sync_first": False})
-            self.assertEqual(r_run.status_code, 200, r_run.text)
-            rj = r_run.json()
-            self.assertTrue(rj["pushed"])
-            self.assertEqual(mock_push.call_count, 1)
-            payload_sent = mock_push.call_args.kwargs["json"]
-            self.assertIn("异常", payload_sent["title"])
-            self.assertIn("1201", payload_sent["msg"])
-            self.assertIn("2105", payload_sent["msg"])
-            self.assertGreaterEqual(len(rj["report"]["logs"]), 1)
-
-        with get_conn() as conn:
-            conn.execute("DELETE FROM ctrader_deals")
-            conn.execute("DELETE FROM fleet_audit_logs")
-        update_settings({"bark_enabled": "0"})
-
     def test_34_harmony_app_api_and_huawei_push(self):
         import base64
         import json
@@ -3237,20 +3139,20 @@ class TestLifeHubAPI(unittest.TestCase):
         from unittest.mock import AsyncMock, patch
         from zoneinfo import ZoneInfo
         from app.db import DEFAULT_SETTINGS, get_conn, now_iso, update_settings
-        from app.services import fleet_audit_service
+        from app.services import ctrader_summary_service
 
         # 1. Default setting has realtime per-deal push disabled and daily summary enabled
         self.assertEqual(DEFAULT_SETTINGS["ctrader_bark_push_enabled"], "0")
         self.assertEqual(DEFAULT_SETTINGS["ctrader_daily_summary_enabled"], "1")
 
         # 2. DST adaptation: Summer EDT (2026-07-15 morning BJT) vs Winter EST (2026-12-02 morning BJT)
-        win_summer = fleet_audit_service.get_trading_session_window(session_date="2026-07-15")
+        win_summer = ctrader_summary_service.get_trading_session_window(session_date="2026-07-15")
         self.assertTrue(win_summer["is_dst"])
         self.assertEqual(win_summer["open_bjt"], "2026-07-14 06:00")
         self.assertEqual(win_summer["close_bjt"], "2026-07-15 05:00")
         self.assertEqual(win_summer["trigger_bjt"], "2026-07-15 05:15")
 
-        win_winter = fleet_audit_service.get_trading_session_window(session_date="2026-12-02")
+        win_winter = ctrader_summary_service.get_trading_session_window(session_date="2026-12-02")
         self.assertFalse(win_winter["is_dst"])
         self.assertEqual(win_winter["open_bjt"], "2026-12-01 07:00")
         self.assertEqual(win_winter["close_bjt"], "2026-12-02 06:00")

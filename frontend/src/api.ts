@@ -513,23 +513,6 @@ export const api = {
     request<{ ok: boolean; account_id: string; environment: string; message: string }>('/api/ctrader/test', {
       method: 'POST',
     }),
-  getCTraderFleetAudit: (windowDays?: number, accountId = '') => {
-    const qs = new URLSearchParams();
-    if (windowDays !== undefined) qs.set('window_days', String(windowDays));
-    if (accountId) qs.set('account_id', accountId);
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<import('./types').FleetAuditReport>(`/api/ctrader/fleet-audit${suffix}`);
-  },
-  runCTraderFleetAudit: (payload?: {
-    window_days?: number;
-    account_id?: string;
-    push_notify?: boolean;
-    sync_first?: boolean;
-  }) =>
-    request<import('./types').FleetAuditRunResponse>('/api/ctrader/fleet-audit/run', {
-      method: 'POST',
-      body: JSON.stringify(payload || {}),
-    }),
   getCTraderDailySummary: (sessionDate = '', accountId = '') => {
     const qs = new URLSearchParams();
     if (sessionDate) qs.set('session_date', sessionDate);
