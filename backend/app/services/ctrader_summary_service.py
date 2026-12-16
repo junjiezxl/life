@@ -8,36 +8,14 @@ from zoneinfo import ZoneInfo
 
 from ..db import get_all_settings, get_conn, now_iso, update_settings
 from .bark_service import has_any_push_channel, send_bark_push
+from .ctrader_model_rules import SERIES_RULES_BY_CODE, resolve_ctrader_model_rule
 from .ctrader_service import group_deals_into_trades
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 NY_TZ = ZoneInfo("America/New_York")
 
 # Optional human-readable names for standard 4-digit sub-engine codes in order labels.
-ENGINE_NAME_BY_CODE: Dict[str, str] = {
-    "1003": "亚欧蓄势精滤阶梯突破",
-    "1004": "早亚盘路径效率动量",
-    "1102": "沪金蓄势精滤二阶段",
-    "1201": "H1窄幅压缩蓄势突破",
-    "1301": "H2亚欧唐奇安突破",
-    "1401": "H4宏观唐奇安波段",
-    "1402": "H4内包K线蓄势突破",
-    "1501": "M20 NR7 H1大奔跑",
-    "1601": "M30唐奇安H1奔跑",
-    "1701": "M10脉冲效率锁利",
-    "2002": "纽约ZScore极值反转",
-    "2105": "TD9时段守护反转",
-    "2201": "伦敦定盘冲刺回归",
-    "3101": "H1顺势IBS回踩反弹",
-    "3201": "H1 ConnorsRSI2顺势",
-    "3301": "M30机构VWAP收复",
-    "3401": "M15周度VWAP深蹲",
-    "3402": "M15日VWAP二阶回归",
-    "3601": "M15趋势带IBS动态回归",
-    "3701": "M20伦敦开盘VWAP穿越",
-    "3801": "M30圣杯强距回踩奔跑",
-    "3901": "M20欧美圣杯极小亏奔跑",
-}
+ENGINE_NAME_BY_CODE: Dict[str, str] = {code: meta["name"] for code, meta in SERIES_RULES_BY_CODE.items()}
 
 
 def extract_engine_code(label: str) -> str:
@@ -327,8 +305,11 @@ def compute_daily_session_summary(
 
     models_list: List[Dict[str, Any]] = []
     for lbl, mtrades in model_buckets.items():
-        code = extract_engine_code(lbl)
-        name_from_map = ENGINE_NAME_BY_CODE.get(code, "") if code else ""
+        distinct_comments = {str(t.get("comment") or "").strip() for t in mtrades if str(t.get("comment") or "").strip()}
+        single_cmt = next(iter(distinct_comments)) if len(distinct_comments) == 1 else ""
+        rule = resolve_ctrader_model_rule("" if lbl == "手动订单" else lbl, single_cmt)
+        code = (rule or {}).get("engine_code") or extract_engine_code(lbl)
+        name_from_map = (rule or {}).get("name") or (ENGINE_NAME_BY_CODE.get(code, "") if code else "")
         display_name = name_from_map or ("手动/无标签订单" if lbl == "手动订单" else lbl)
         metrics = _calc_trade_group_metrics(mtrades)
         lots_sum = round(sum(float(t.get("volume") or 0) for t in mtrades), 4)
@@ -338,11 +319,39 @@ def compute_daily_session_summary(
                 "engine_code": code,
                 "name": display_name,
                 "total_lots": lots_sum,
+                "sl_tp_rule": (rule or {}).get("sl_tp_rule", ""),
+                "max_hold_rule": (rule or {}).get("max_hold_rule", ""),
+                "rule_summary": (rule or {}).get("rule_summary", ""),
                 **metrics,
             }
         )
 
     models_list.sort(key=lambda m: (-m["net"], -m["trades"], m["label"]))
+
+    open_positions_info: List[Dict[str, Any]] = []
+    for t in open_trades:
+        lbl = str(t.get("label") or "").strip() or "手动订单"
+        cmt = str(t.get("comment") or "").strip()
+        rule = resolve_ctrader_model_rule("" if lbl == "手动订单" else lbl, cmt)
+        code = (rule or {}).get("engine_code") or extract_engine_code(lbl)
+        display_name = (rule or {}).get("name") or (ENGINE_NAME_BY_CODE.get(code, "") if code else "") or (
+            "手动/无标签订单" if lbl == "手动订单" else lbl
+        )
+        open_positions_info.append(
+            {
+                "position_id": str(t.get("position_id") or ""),
+                "symbol_name": str(t.get("symbol_name") or ""),
+                "side": str(t.get("side") or ""),
+                "volume": float(t.get("open_volume") or t.get("volume") or 0.0),
+                "label": lbl,
+                "engine_code": code,
+                "name": display_name,
+                "opened_at": str(t.get("opened_at") or ""),
+                "sl_tp_rule": (rule or {}).get("sl_tp_rule", ""),
+                "max_hold_rule": (rule or {}).get("max_hold_rule", ""),
+                "rule_summary": (rule or {}).get("rule_summary", ""),
+            }
+        )
 
     return {
         "generated_at": now_iso(),
@@ -357,6 +366,7 @@ def compute_daily_session_summary(
             "active_model_count": len(models_list),
         },
         "models": models_list,
+        "open_positions": open_positions_info,
     }
 
 
@@ -364,6 +374,7 @@ def format_daily_session_push(report: Dict[str, Any]) -> Tuple[str, str]:
     win = report["window"]
     ov = report["overall"]
     models = report["models"]
+    open_positions = report.get("open_positions") or []
     settle_day = win["bjt_settle_date"]
     net = float(ov["net"])
     sign = "+" if net >= 0 else ""
@@ -387,6 +398,16 @@ def format_daily_session_push(report: Dict[str, Any]) -> Tuple[str, str]:
         lines.append(f"• 最新余额：${ov['latest_balance']:,.2f}")
     if ov.get("open_position_count", 0) > 0:
         lines.append(f"• 收盘持仓：{ov['open_position_count']} 笔未平 ({ov['open_position_lots']:.2f} 手)")
+        for op in open_positions:
+            op_tag = f"{op['engine_code']} {op['name']}" if op.get("engine_code") and op.get("name") != op.get("label") else op.get("label", "")
+            lines.append(f"  - [持仓] {op_tag} {op.get('side', '')} {op.get('volume', 0):.2f}手 {op.get('symbol_name', '')}")
+            if op.get("sl_tp_rule") or op.get("max_hold_rule"):
+                op_rules = []
+                if op.get("sl_tp_rule"):
+                    op_rules.append(f"止盈止损：{op['sl_tp_rule']}")
+                if op.get("max_hold_rule"):
+                    op_rules.append(f"最长持仓：{op['max_hold_rule']}")
+                lines.append(f"    规则：{' | '.join(op_rules)}")
 
     if models:
         lines.append(f"• 各模型明细（{len(models)} 个活跃模型）：")
@@ -396,6 +417,13 @@ def format_daily_session_push(report: Dict[str, Any]) -> Tuple[str, str]:
             lines.append(
                 f"  - {tag}：{m['trades']}笔 {m['wins']}W/{m['losses']}L WR {m['wr_pct']:.0f}% PF {m['pf']:.2f} {m_sign}${m['net']:,.2f}"
             )
+            if m.get("sl_tp_rule") or m.get("max_hold_rule"):
+                rule_parts = []
+                if m.get("sl_tp_rule"):
+                    rule_parts.append(f"止盈止损：{m['sl_tp_rule']}")
+                if m.get("max_hold_rule"):
+                    rule_parts.append(f"最长持仓：{m['max_hold_rule']}")
+                lines.append(f"    规则：{' | '.join(rule_parts)}")
     else:
         lines.append("• 本交易日无已平仓模型记录（休眠或无触发）。")
 

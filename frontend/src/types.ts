@@ -221,6 +221,10 @@ export interface CTraderTrade {
   net_profit: number;
   label?: string;
   comment?: string;
+  model_name?: string;
+  sl_tp_rule?: string;
+  max_hold_rule?: string;
+  rule_summary?: string;
   opened_at: string;
   closed_at: string;
   executed_at: string;
@@ -286,6 +290,23 @@ export interface CTraderDailyModelRow extends CTraderTradeMetrics {
   engine_code: string;
   name: string;
   total_lots: number;
+  sl_tp_rule?: string;
+  max_hold_rule?: string;
+  rule_summary?: string;
+}
+
+export interface CTraderDailyOpenPosition {
+  position_id: string;
+  symbol_name: string;
+  side: string;
+  volume: number;
+  label: string;
+  engine_code: string;
+  name: string;
+  opened_at: string;
+  sl_tp_rule?: string;
+  max_hold_rule?: string;
+  rule_summary?: string;
 }
 
 export interface CTraderDailySummaryReport {
@@ -301,6 +322,7 @@ export interface CTraderDailySummaryReport {
     active_model_count: number;
   };
   models: CTraderDailyModelRow[];
+  open_positions?: CTraderDailyOpenPosition[];
 }
 
 export interface CTraderDailySummarySendResponse {

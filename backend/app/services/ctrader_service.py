@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..db import get_all_settings, get_conn, now_iso
 from .bark_service import has_any_push_channel, send_bark_push
+from .ctrader_model_rules import resolve_ctrader_model_rule
 from .ctrader_oauth_service import is_token_expired_error, refresh_ctrader_token
 
 logger = logging.getLogger("lifehub.ctrader_sync")
@@ -958,6 +959,7 @@ def _format_lots(volume: float) -> str:
 
 def format_ctrader_deal_bark_message(deal: Dict[str, Any]) -> Tuple[str, str]:
     strategy = _format_strategy_label(str(deal.get("label") or ""))
+    rule = resolve_ctrader_model_rule(str(deal.get("label") or ""), str(deal.get("comment") or ""))
     sym = str(deal.get("symbol_name") or "").upper() or "XAUUSD"
     side = str(deal.get("side") or "").upper()
     price = float(deal.get("price") or 0.0)
@@ -991,6 +993,10 @@ def format_ctrader_deal_bark_message(deal: Dict[str, Any]) -> Tuple[str, str]:
             f"• 持仓编号：#{pid}",
             f"• 北京时间：{beijing_time}",
         ]
+        if rule:
+            lines.append(f"• 模型名称：{rule['name']}")
+            lines.append(f"• 止盈止损：{rule['sl_tp_rule']}")
+            lines.append(f"• 最长持仓：{rule['max_hold_rule']}")
         return title, "\n".join(lines)
 
     side_icon = "🟢" if side == "BUY" else ("🔴" if side == "SELL" else "⚪")
@@ -1025,6 +1031,10 @@ def format_ctrader_deal_bark_message(deal: Dict[str, Any]) -> Tuple[str, str]:
         f"• 订单/持仓：{id_text}",
         f"• 北京时间：{beijing_time}",
     ]
+    if rule:
+        lines.append(f"• 模型名称：{rule['name']}")
+        lines.append(f"• 动态风控：{rule['sl_tp_rule']}")
+        lines.append(f"• 最长持仓：{rule['max_hold_rule']}")
     return title, "\n".join(lines)
 
 
@@ -1458,6 +1468,7 @@ def group_deals_into_trades(deals: List[Dict[str, Any]]) -> List[Dict[str, Any]]
 
         label = next(((r.get("label") or "").strip() for r in opens + rows if (r.get("label") or "").strip()), "")
         comment = next(((r.get("comment") or "").strip() for r in opens + rows if (r.get("comment") or "").strip()), "")
+        rule = resolve_ctrader_model_rule(label, comment)
         opened_at = str(opens[0].get("executed_at") or "") if opens else ""
         closed_at = str(closes[-1].get("executed_at") or "") if closes else ""
         executed_at = closed_at or opened_at or str(rows[-1].get("executed_at") or "")
@@ -1490,6 +1501,10 @@ def group_deals_into_trades(deals: List[Dict[str, Any]]) -> List[Dict[str, Any]]
                 "net_profit": net_profit,
                 "label": label,
                 "comment": comment,
+                "model_name": rule["name"] if rule else ("手动订单" if not label else label),
+                "sl_tp_rule": rule["sl_tp_rule"] if rule else "",
+                "max_hold_rule": rule["max_hold_rule"] if rule else "",
+                "rule_summary": rule["rule_summary"] if rule else "",
                 "opened_at": opened_at,
                 "closed_at": closed_at,
                 "executed_at": executed_at,

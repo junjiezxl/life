@@ -1230,6 +1230,9 @@ class TestLifeHubAPI(unittest.TestCase):
                     "• 成交手数：0.02 手 (XAUUSD)",
                     "• 订单/持仓：#403576173 / #663450252",
                     "• 北京时间：2026-11-20 23:35:00",
+                    "• 模型名称：纽约ZScore极值反转",
+                    "• 动态风控：初始止损 2.0x / 止盈 3.0x M5 ATR；浮盈达 1.7x ATR 上移止损锁 +0.15x 保本",
+                    "• 最长持仓：105分钟 (1小时45分钟)；周五20:00 UTC清仓",
                 ]
             ),
         )
@@ -1265,6 +1268,9 @@ class TestLifeHubAPI(unittest.TestCase):
                     "• 成交手数：0.02 手 (XAUUSD)",
                     "• 持仓编号：#663450252",
                     "• 北京时间：2026-11-21 01:20:00",
+                    "• 模型名称：纽约ZScore极值反转",
+                    "• 止盈止损：初始止损 2.0x / 止盈 3.0x M5 ATR；浮盈达 1.7x ATR 上移止损锁 +0.15x 保本",
+                    "• 最长持仓：105分钟 (1小时45分钟)；周五20:00 UTC清仓",
                 ]
             ),
         )
@@ -3199,8 +3205,21 @@ class TestLifeHubAPI(unittest.TestCase):
         self.assertEqual(len(rep["models"]), 2)
         self.assertEqual(rep["models"][0]["engine_code"], "1003")
         self.assertAlmostEqual(rep["models"][0]["net"], 25.0, places=2)
+        self.assertIn("2.5x", rep["models"][0]["sl_tp_rule"])
+        self.assertIn("240分钟", rep["models"][0]["max_hold_rule"])
         self.assertEqual(rep["models"][1]["engine_code"], "1501")
         self.assertAlmostEqual(rep["models"][1]["net"], -10.0, places=2)
+        self.assertIn("6.5x", rep["models"][1]["sl_tp_rule"])
+        self.assertIn("1440分钟", rep["models"][1]["max_hold_rule"])
+
+        # Also verify multi-leg 470100 comment matching and legacy vs 6-digit distinction
+        from app.services.ctrader_model_rules import resolve_ctrader_model_rule
+        r_leg1 = resolve_ctrader_model_rule("zs470101", "470100:L1_SMT")
+        self.assertIsNotNone(r_leg1)
+        self.assertIn("360分钟", r_leg1["max_hold_rule"])
+        r_old_1003 = resolve_ctrader_model_rule("Gold1003.abc", "")
+        self.assertIsNotNone(r_old_1003)
+        self.assertIn("90分钟", r_old_1003["max_hold_rule"])
 
         update_settings(
             {
@@ -3230,6 +3249,8 @@ class TestLifeHubAPI(unittest.TestCase):
             self.assertIn("冬令时 EST", msg_json["msg"])
             self.assertIn("1003", msg_json["msg"])
             self.assertIn("1501", msg_json["msg"])
+            self.assertIn("止盈止损：", msg_json["msg"])
+            self.assertIn("最长持仓：240分钟", msg_json["msg"])
             self.assertNotIn("1401", msg_json["msg"])
 
         with get_conn() as conn:

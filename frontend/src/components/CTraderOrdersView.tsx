@@ -485,7 +485,16 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
 
     const algoMap = new Map<
       string,
-      { key: string; net: number; count: number; closedCount: number; wins: number; losses: number }
+      {
+        key: string;
+        net: number;
+        count: number;
+        closedCount: number;
+        wins: number;
+        losses: number;
+        modelName: string;
+        ruleSummary: string;
+      }
     >();
 
     for (const t of filteredTrades) {
@@ -503,7 +512,18 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
       }
 
       const ak = getAlgoKey(t);
-      const cur = algoMap.get(ak) || { key: ak, net: 0, count: 0, closedCount: 0, wins: 0, losses: 0 };
+      const cur = algoMap.get(ak) || {
+        key: ak,
+        net: 0,
+        count: 0,
+        closedCount: 0,
+        wins: 0,
+        losses: 0,
+        modelName: t.model_name || '',
+        ruleSummary: t.rule_summary || '',
+      };
+      if (!cur.modelName && t.model_name) cur.modelName = t.model_name;
+      if (!cur.ruleSummary && t.rule_summary) cur.ruleSummary = t.rule_summary;
       cur.count += 1;
       if (isClosed) {
         cur.closedCount += 1;
@@ -1146,6 +1166,7 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
                       <thead className="bg-slate-50/80 text-[11px] text-slate-500 border-b border-slate-100">
                         <tr>
                           <th className="px-4 py-2.5 font-medium">模型 / 标签</th>
+                          <th className="px-3 py-2.5 font-medium min-w-[260px]">动态止盈止损与最长持仓规则</th>
                           <th className="px-3 py-2.5 font-medium text-right">笔数 (胜/负)</th>
                           <th className="px-3 py-2.5 font-medium text-right">胜率</th>
                           <th className="px-3 py-2.5 font-medium text-right">PF</th>
@@ -1170,6 +1191,26 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
                               </div>
                               {m.label && m.label !== m.name && (
                                 <div className="text-[10px] font-mono text-slate-400 mt-0.5">{m.label}</div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-[11px] text-slate-600 space-y-0.5">
+                              {m.sl_tp_rule || m.max_hold_rule ? (
+                                <>
+                                  {m.sl_tp_rule && (
+                                    <div>
+                                      <span className="text-slate-400">止盈止损：</span>
+                                      {m.sl_tp_rule}
+                                    </div>
+                                  )}
+                                  {m.max_hold_rule && (
+                                    <div>
+                                      <span className="text-slate-400">最长持仓：</span>
+                                      {m.max_hold_rule}
+                                    </div>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-slate-400">暂无预设规则（手动或自定义模型）</span>
                               )}
                             </td>
                             <td className="px-3 py-2.5 text-right font-mono text-slate-700">
@@ -1565,6 +1606,11 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
                   <div className="mt-1 text-[11px] text-slate-500">
                     {a.count} 笔（胜率 {rate}%）
                   </div>
+                  {a.ruleSummary && (
+                    <div className="mt-1 text-[10px] text-slate-500 line-clamp-2" title={a.ruleSummary}>
+                      {a.ruleSummary}
+                    </div>
+                  )}
                 </button>
               );
             })}
