@@ -6,7 +6,7 @@ BRANCH="${LIFEHUB_GIT_BRANCH:-main}"
 SERVICE_NAME="${LIFEHUB_SERVICE_NAME:-lifehub}"
 FORCE_UPDATE="${1:-}"
 REPO_URL="${LIFEHUB_REPO_URL:-https://github.com/junjiezxl/life.git}"
-MIRROR_URLS="${LIFEHUB_GIT_MIRRORS:-https://gh-proxy.com/${REPO_URL} https://ghfast.top/${REPO_URL} ${REPO_URL}}"
+MIRROR_URLS="${LIFEHUB_GIT_MIRRORS:-${REPO_URL} https://gh-proxy.com/${REPO_URL} https://ghfast.top/${REPO_URL}}"
 
 if [ ! -d "$APP_DIR/.git" ]; then
   echo "[lifehub-updater] Git repo not found at $APP_DIR" >&2
@@ -74,11 +74,15 @@ if [ "$LOCAL_SHA" != "$REMOTE_SHA" ] || [ "$FORCE_UPDATE" = "--force" ] || [ ! -
   fi
 
   if echo "$CHANGED_FILES" | grep -q "^deploy/nginx-lifehub.conf.template"; then
-    if [ -f "/etc/nginx/sites-available/lifehub.conf" ]; then
+    if [ -f "/etc/nginx/sites-available/lifehub.conf" ] && ! grep -q "/etc/ssl/lifehub/" /etc/nginx/sites-available/lifehub.conf; then
+      cp /etc/nginx/sites-available/lifehub.conf /tmp/lifehub.conf.bak
       cp "$APP_DIR/deploy/nginx-lifehub.conf.template" /etc/nginx/sites-available/lifehub.conf
       if nginx -t >/dev/null 2>&1; then
         systemctl reload nginx || true
+      else
+        cp /tmp/lifehub.conf.bak /etc/nginx/sites-available/lifehub.conf || true
       fi
+      rm -f /tmp/lifehub.conf.bak
     fi
   fi
 
