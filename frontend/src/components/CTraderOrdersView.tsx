@@ -194,7 +194,10 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
       .getSettings()
       .then((cfg) => setRealtimePushOn(cfg.ctrader_bark_push_enabled === '1'))
       .catch(() => {});
-    const timer = window.setInterval(loadDeals, 15000);
+    const timer = window.setInterval(() => {
+      loadDeals();
+      pollSyncStatus();
+    }, 5000);
     return () => window.clearInterval(timer);
   }, [loadDeals, pollSyncStatus, loadDailySummary]);
 
@@ -210,12 +213,14 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
       }
       if (!st.running) {
         await loadDeals();
-        if (st.last_error) {
-          onNotify(`历史拉取异常：${st.last_error}`);
-        } else if (st.last_result) {
-          onNotify(
-            `历史拉取完成：共获取 ${st.last_result.fetched ?? 0} 笔，新增 ${st.last_result.inserted ?? 0} 笔，更新 ${st.last_result.updated ?? 0} 笔`,
-          );
+        if (st.mode === 'range') {
+          if (st.last_error) {
+            onNotify(`历史拉取异常：${st.last_error}`);
+          } else if (st.last_result) {
+            onNotify(
+              `历史拉取完成：共获取 ${st.last_result.fetched ?? 0} 笔，新增 ${st.last_result.inserted ?? 0} 笔，更新 ${st.last_result.updated ?? 0} 笔`,
+            );
+          }
         }
       }
     }, 1000);
@@ -650,23 +655,25 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
               实时 Tick & 对外接口
             </button>
           </div>
-          {subTab === 'orders' && (
+          {subTab === 'orders' && (() => {
+            const isSyncingNow = syncing || !!syncStatus?.running;
+            return (
             <>
               <button
                 type="button"
                 onClick={handleSync}
-                disabled={syncing || !!syncStatus?.running}
+                disabled={isSyncingNow}
                 title="自动从库内最新一笔成交时间提前 3 秒开始增量拉取"
                 className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-medium text-white hover:bg-amber-600 disabled:opacity-60 cursor-pointer"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? '增量拉取中...' : '增量拉取最新'}
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingNow ? 'animate-spin' : ''}`} />
+                {isSyncingNow ? '增量拉取中...' : '增量拉取最新'}
               </button>
               <button
                 type="button"
                 onClick={() => setShowHistoryPanel((v) => !v)}
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition cursor-pointer ${
-                  showHistoryPanel || syncStatus?.running
+                  showHistoryPanel
                     ? 'border-amber-300 bg-amber-50 text-amber-800'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
@@ -675,7 +682,8 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
                 拉取历史数据
               </button>
             </>
-          )}
+            );
+          })()}
           <button
             type="button"
             disabled={togglingPush}
@@ -1251,8 +1259,8 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
       ) : (
         <>
 
-      {/* Historical Backfill & Sync Progress Panel */}
-      {(showHistoryPanel || syncStatus?.running) && (
+      {/* Historical Backfill Panel (only shown when explicitly toggled) */}
+      {showHistoryPanel && (
         <div className="rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4 shadow-xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1352,43 +1360,6 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
               {syncStatus?.running ? '后台全量拉取中...' : '拉取指定周期全部数据'}
             </button>
           </div>
-
-          {syncStatus && (syncStatus.running || syncStatus.phase === 'completed' || syncStatus.last_error) && (
-            <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs space-y-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-slate-800">
-                  {syncStatus.running
-                    ? syncStatus.phase === 'fetching_deals'
-                      ? `正在分段拉取历史成交（第 ${syncStatus.chunks_done}/${Math.max(1, syncStatus.chunks_total)} 段）...`
-                      : syncStatus.phase === 'enriching_labels'
-                        ? `已保存 ${syncStatus.deals_fetched} 笔成交，正在补充算法标签（${syncStatus.labels_done}/${syncStatus.labels_total}）...`
-                        : '正在连接 cTrader OpenAPI...'
-                    : syncStatus.last_error
-                      ? `拉取失败：${syncStatus.last_error}`
-                      : `最近一次同步完成：共获取 ${syncStatus.last_result?.fetched ?? syncStatus.deals_fetched} 笔，新增 ${syncStatus.last_result?.inserted ?? syncStatus.inserted} 笔，更新 ${syncStatus.last_result?.updated ?? syncStatus.updated} 笔`}
-                </span>
-                {syncStatus.deals_fetched > 0 && (
-                  <span className="font-mono text-[11px] text-slate-500">
-                    已获取 {syncStatus.deals_fetched} 笔 · 新增 {syncStatus.inserted} / 更新 {syncStatus.updated}
-                  </span>
-                )}
-              </div>
-              {syncStatus.running && syncStatus.chunks_total > 0 && (
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full bg-amber-500 transition-all duration-300"
-                    style={{
-                      width: `${
-                        syncStatus.phase === 'enriching_labels' && syncStatus.labels_total > 0
-                          ? Math.round((syncStatus.labels_done / syncStatus.labels_total) * 100)
-                          : Math.round((syncStatus.chunks_done / syncStatus.chunks_total) * 100)
-                      }%`,
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-          )}
         </div>
       )}
 
