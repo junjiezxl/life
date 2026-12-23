@@ -92,19 +92,34 @@ def _iso_to_ms(value: str) -> int:
         return 0
 
 
+CTRADER_MIN_START_DATE = "2026-12-01"
+
+
+def get_min_order_ms() -> int:
+    local_tz = datetime.datetime.now().astimezone().tzinfo or datetime.timezone(datetime.timedelta(hours=8))
+    dt = datetime.datetime(2026, 12, 1, 0, 0, 0, 0, tzinfo=local_tz)
+    return int(dt.timestamp() * 1000)
+
+
+def is_manual_order_label(label: str) -> bool:
+    s = (label or "").strip()
+    return (not s) or s == "手动订单"
+
+
 def parse_date_bounds_ms(
     start_date: Optional[str],
     end_date: Optional[str],
     days: int = 7,
     now_ms: Optional[int] = None,
 ) -> Tuple[int, int]:
-    """Convert YYYY-MM-DD local date bounds (or fallback days) into UTC millisecond range."""
+    """Convert YYYY-MM-DD local date bounds (or fallback days) into UTC millisecond range, clamped >= 2026-12-01."""
     current_ms = (
         now_ms
         if now_ms is not None
         else int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
     )
     local_tz = datetime.datetime.now().astimezone().tzinfo
+    min_ms = get_min_order_ms()
 
     to_ms = current_ms
     if end_date and end_date.strip():
@@ -113,6 +128,9 @@ def parse_date_bounds_ms(
             d_end.year, d_end.month, d_end.day, 23, 59, 59, 999000, tzinfo=local_tz
         )
         to_ms = min(current_ms, int(dt_end.timestamp() * 1000))
+
+    if to_ms < min_ms:
+        raise ValueError(f"仅支持获取 {CTRADER_MIN_START_DATE} 之后的 cTrader 订单数据")
 
     if start_date and start_date.strip():
         d_start = datetime.date.fromisoformat(start_date.strip()[:10])
@@ -123,6 +141,7 @@ def parse_date_bounds_ms(
     else:
         from_ms = max(0, to_ms - (max(1, days) * 86400 * 1000))
 
+    from_ms = max(from_ms, min_ms)
     if from_ms > to_ms:
         raise ValueError("开始日期不能晚于结束日期")
     return from_ms, to_ms
@@ -663,31 +682,36 @@ def _get_ctrader_credentials(settings: Optional[Dict[str, str]] = None) -> Dict[
 
 
 def _get_latest_deal_ms(account_id: str) -> int:
+    min_ms = get_min_order_ms()
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT MAX(execution_ms) AS max_ms FROM ctrader_deals WHERE account_id = ? AND execution_ms > 0",
-            (account_id,),
+            "SELECT MAX(execution_ms) AS max_ms FROM ctrader_deals WHERE account_id = ? AND execution_ms >= ?",
+            (account_id, min_ms),
         ).fetchone()
         if row and row["max_ms"]:
             return int(row["max_ms"])
         row2 = conn.execute(
-            "SELECT executed_at FROM ctrader_deals WHERE account_id = ? ORDER BY executed_at DESC LIMIT 1",
-            (account_id,),
+            "SELECT executed_at FROM ctrader_deals WHERE account_id = ? AND executed_at >= ? ORDER BY executed_at DESC LIMIT 1",
+            (account_id, CTRADER_MIN_START_DATE),
         ).fetchone()
         if row2 and row2["executed_at"]:
             parsed = _iso_to_ms(row2["executed_at"])
-            if parsed > 0:
+            if parsed >= min_ms:
                 return parsed
         row3 = conn.execute(
-            "SELECT MAX(execution_ms) AS max_ms FROM ctrader_deals WHERE execution_ms > 0"
+            "SELECT MAX(execution_ms) AS max_ms FROM ctrader_deals WHERE execution_ms >= ?",
+            (min_ms,),
         ).fetchone()
         if row3 and row3["max_ms"]:
             return int(row3["max_ms"])
         row4 = conn.execute(
-            "SELECT executed_at FROM ctrader_deals ORDER BY executed_at DESC LIMIT 1"
+            "SELECT executed_at FROM ctrader_deals WHERE executed_at >= ? ORDER BY executed_at DESC LIMIT 1",
+            (CTRADER_MIN_START_DATE,),
         ).fetchone()
         if row4 and row4["executed_at"]:
-            return _iso_to_ms(row4["executed_at"])
+            parsed = _iso_to_ms(row4["executed_at"])
+            if parsed >= min_ms:
+                return parsed
     return 0
 
 
@@ -1115,18 +1139,19 @@ async def sync_ctrader_deals(
             try:
                 account_id_str = str(client.ctid_trader_account_id)
                 now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+                min_ms = get_min_order_ms()
 
                 if mode == "range":
                     from_ms, to_ms = parse_date_bounds_ms(start_date, end_date, days=days, now_ms=now_ms)
                     sync_strategy = "range"
                 else:
                     last_ms = _get_latest_deal_ms(account_id_str)
-                    to_ms = now_ms
-                    if last_ms > 0:
-                        from_ms = max(0, last_ms - max(0, overlap_seconds) * 1000)
+                    to_ms = max(min_ms, now_ms)
+                    if last_ms >= min_ms:
+                        from_ms = max(min_ms, last_ms - max(0, overlap_seconds) * 1000)
                         sync_strategy = "incremental_from_last"
                     else:
-                        from_ms = max(0, now_ms - max(1, days) * 86400 * 1000)
+                        from_ms = max(min_ms, now_ms - max(1, days) * 86400 * 1000)
                         sync_strategy = "initial_days_fallback"
 
                 _sync_state["from_time"] = _ms_to_local_iso(from_ms)
@@ -1149,6 +1174,7 @@ async def sync_ctrader_deals(
                 lot_sizes = await client.fetch_symbol_lot_sizes(symbol_ids)
                 cached_labels = _get_cached_order_labels()
                 deals = client.decode_raw_deals(raw_deals, symbol_map, cached_labels, lot_sizes=lot_sizes)
+                deals = [d for d in deals if int(d.get("execution_ms") or 0) >= min_ms]
                 _apply_position_label_inheritance(deals)
 
                 # Save deals immediately so large backfills are visible & durable right away
@@ -1269,7 +1295,8 @@ async def sync_ctrader_deals(
                 and has_any_push_channel(cfg)
             ):
                 _sync_state["phase"] = "pushing_bark"
-                for d in inserted_deals[:10]:
+                push_candidates = [d for d in inserted_deals if not is_manual_order_label(str(d.get("label") or ""))]
+                for d in push_candidates[:10]:
                     title, body = format_ctrader_deal_bark_message(d)
                     res = await send_bark_push(
                         title=title, body=body, settings=cfg, priority="high", group="cTrader"
@@ -1536,24 +1563,34 @@ async def repair_legacy_deals_if_needed() -> Dict[str, Any]:
     if not client_id or not client_secret or not access_token:
         return {"repaired": False, "reason": "unconfigured"}
 
+    min_ms = get_min_order_ms()
     with get_conn() as conn:
         row = conn.execute(
             """
             SELECT COUNT(*) AS bad_cnt, MIN(executed_at) AS min_exec
             FROM ctrader_deals
-            WHERE volume <= 0 OR (gross_profit != 0 AND is_closing = 0)
-            """
+            WHERE (volume <= 0 OR (gross_profit != 0 AND is_closing = 0))
+              AND (execution_ms >= ? OR ((execution_ms IS NULL OR execution_ms <= 0) AND executed_at >= ?))
+            """,
+            (min_ms, CTRADER_MIN_START_DATE),
         ).fetchone()
         bad_cnt = int(row["bad_cnt"] or 0) if row else 0
         if bad_cnt == 0:
-            total_cnt = conn.execute("SELECT COUNT(*) FROM ctrader_deals").fetchone()[0]
+            total_cnt = conn.execute(
+                "SELECT COUNT(*) FROM ctrader_deals WHERE execution_ms >= ? OR ((execution_ms IS NULL OR execution_ms <= 0) AND executed_at >= ?)",
+                (min_ms, CTRADER_MIN_START_DATE),
+            ).fetchone()[0]
             if total_cnt > 0:
                 update_settings({"ctrader_deals_repaired_v2": "1"})
             return {"repaired": False, "reason": "no_bad_rows"}
-        min_row = conn.execute("SELECT MIN(executed_at) AS min_exec FROM ctrader_deals").fetchone()
+        min_row = conn.execute(
+            "SELECT MIN(executed_at) AS min_exec FROM ctrader_deals WHERE execution_ms >= ? OR ((execution_ms IS NULL OR execution_ms <= 0) AND executed_at >= ?)",
+            (min_ms, CTRADER_MIN_START_DATE),
+        ).fetchone()
         min_exec = str((min_row["min_exec"] if min_row else "") or "")
 
-    start_date = min_exec[:10] if len(min_exec) >= 10 else None
+    raw_start = min_exec[:10] if len(min_exec) >= 10 else CTRADER_MIN_START_DATE
+    start_date = raw_start if raw_start >= CTRADER_MIN_START_DATE else CTRADER_MIN_START_DATE
     today_str = datetime.datetime.now().astimezone().strftime("%Y-%m-%d")
     res = await sync_ctrader_deals(
         days=90,
@@ -1569,23 +1606,28 @@ async def repair_legacy_deals_if_needed() -> Dict[str, Any]:
 def list_ctrader_deals(limit: int = 5000) -> Dict[str, Any]:
     safe_limit = max(1, min(limit, 10000))
     raw_limit = min(safe_limit * 3, 20000)
+    min_ms = get_min_order_ms()
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM ctrader_deals ORDER BY executed_at DESC, execution_ms DESC LIMIT ?",
-            (raw_limit,),
+            """
+            SELECT * FROM ctrader_deals
+            WHERE (execution_ms >= ? OR ((execution_ms IS NULL OR execution_ms <= 0) AND executed_at >= ?))
+            ORDER BY executed_at DESC, execution_ms DESC
+            LIMIT ?
+            """,
+            (min_ms, CTRADER_MIN_START_DATE, raw_limit),
         ).fetchall()
         deals = [dict(r) for r in rows]
-        agg = conn.execute(
-            """
-            SELECT
-                COUNT(*) AS total_deals,
-                MAX(executed_at) AS latest_executed_at,
-                MIN(executed_at) AS earliest_executed_at
-            FROM ctrader_deals
-            """
-        ).fetchone()
 
-    all_trades = group_deals_into_trades(deals)
+    all_trades = [
+        t
+        for t in group_deals_into_trades(deals)
+        if not is_manual_order_label(str(t.get("label") or ""))
+    ]
+    visible_deal_ids = {str(did) for t in all_trades for did in (t.get("deal_ids") or [])}
+    visible_deals = [d for d in deals if str(d.get("deal_id") or "") in visible_deal_ids]
+    exec_times = [str(d.get("executed_at") or "") for d in visible_deals if d.get("executed_at")]
+
     trades = all_trades[:safe_limit]
     closed_trades = [t for t in all_trades if t["status"] != "open"]
     win_count = sum(1 for t in closed_trades if float(t["net_profit"]) > 0)
@@ -1595,16 +1637,16 @@ def list_ctrader_deals(limit: int = 5000) -> Dict[str, Any]:
 
     return {
         "trades": trades,
-        "deals": deals[:safe_limit],
+        "deals": visible_deals[:safe_limit],
         "stats": {
-            "total_deals": int(agg["total_deals"] or 0),
+            "total_deals": len(visible_deals),
             "total_trades": len(all_trades),
             "closed_trades": closed_total,
             "open_trades": len(all_trades) - closed_total,
             "total_net_profit": total_net_profit,
             "total_volume": total_volume,
             "win_rate": round((win_count / closed_total) * 100, 1) if closed_total > 0 else 0.0,
-            "latest_executed_at": str(agg["latest_executed_at"] or ""),
-            "earliest_executed_at": str(agg["earliest_executed_at"] or ""),
+            "latest_executed_at": max(exec_times) if exec_times else "",
+            "earliest_executed_at": min(exec_times) if exec_times else "",
         },
     }

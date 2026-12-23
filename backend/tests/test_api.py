@@ -754,8 +754,17 @@ class TestLifeHubAPI(unittest.TestCase):
         with get_conn() as conn:
             conn.execute("DELETE FROM ctrader_deals")
 
-        from_ms, to_ms = ctrader_service.parse_date_bounds_ms("2026-10-01", "2026-11-21")
-        self.assertGreater(to_ms - from_ms, 50 * 86400 * 1000)
+        # Verify 2026-12-01 cutoff enforcement & date bounds clamping
+        min_ms = ctrader_service.get_min_order_ms()
+        clamped_from, clamped_to = ctrader_service.parse_date_bounds_ms("2026-10-01", "2026-12-21")
+        self.assertEqual(clamped_from, min_ms)
+        self.assertGreater(clamped_to - clamped_from, 19 * 86400 * 1000)
+        with self.assertRaises(ValueError):
+            ctrader_service.parse_date_bounds_ms("2026-10-01", "2026-11-21")
+
+        ts_open = min_ms + 86400 * 1000 + 100000  # 2026-12-02+
+        ts_close = ts_open + 50000
+        ts_new = ts_open + 55000
 
         requested_windows = []
         label_calls = []
@@ -781,7 +790,6 @@ class TestLifeHubAPI(unittest.TestCase):
 
             async def fetch_raw_deals_chunked(self, start_ms, end_ms, progress_cb=None):
                 requested_windows.append((start_ms, end_ms))
-                # Verify 7-day chunk splitting would produce >= 8 chunks for Oct 1 -> Nov 21
                 d1 = model_pb.ProtoOADeal(
                     dealId=101,
                     orderId=201,
@@ -790,7 +798,7 @@ class TestLifeHubAPI(unittest.TestCase):
                     tradeSide=model_pb.BUY,
                     filledVolume=100,  # 1 oz = 0.01 lots for XAUUSD (lotSize=10000)
                     executionPrice=3500.0,
-                    executionTimestamp=1760000000000,
+                    executionTimestamp=ts_open,
                     dealStatus=model_pb.FILLED,
                     moneyDigits=2,
                     commission=-8,
@@ -804,7 +812,7 @@ class TestLifeHubAPI(unittest.TestCase):
                     tradeSide=model_pb.SELL,
                     filledVolume=100,
                     executionPrice=3500.0,
-                    executionTimestamp=1760000050000,
+                    executionTimestamp=ts_close,
                     dealStatus=model_pb.FILLED,
                     moneyDigits=2,
                     closePositionDetail=model_pb.ProtoOAClosePositionDetail(
@@ -829,7 +837,7 @@ class TestLifeHubAPI(unittest.TestCase):
                     tradeSide=model_pb.BUY,
                     filledVolume=1000,
                     executionPrice=3510.0,
-                    executionTimestamp=1760000055000,
+                    executionTimestamp=ts_new,
                     dealStatus=model_pb.FILLED,
                     moneyDigits=2,
                 )
@@ -853,13 +861,13 @@ class TestLifeHubAPI(unittest.TestCase):
                 return orig_client_cls.decode_raw_deals(self, raw_deals, symbol_map, order_meta, lot_sizes=lot_sizes)
 
         with patch.object(ctrader_service, "_CTraderAsyncClient", FakeAsyncClient):
-            # 1. Range historical backfill from 2026-10-01 to 2026-11-21
+            # 1. Range historical backfill from 2026-12-01 to 2026-12-21
             r1 = self.client.post(
                 "/api/ctrader/sync",
                 json={
                     "mode": "range",
-                    "start_date": "2026-10-01",
-                    "end_date": "2026-11-21",
+                    "start_date": "2026-12-01",
+                    "end_date": "2026-12-21",
                     "background": False,
                 },
             )
@@ -887,12 +895,12 @@ class TestLifeHubAPI(unittest.TestCase):
             self.assertEqual(close_deal["net_profit"], -0.58)
             self.assertEqual(close_deal["label"], "GS2.1117.abc")
 
-            # 2. Default incremental sync starts from latest deal (1760000050000) - 3s = 1760000047000
+            # 2. Default incremental sync starts from latest deal (ts_close) - 3s
             r2 = self.client.post("/api/ctrader/sync", json={"mode": "incremental"})
             self.assertEqual(r2.status_code, 200)
             body2 = r2.json()
             self.assertEqual(body2["sync_strategy"], "incremental_from_last")
-            self.assertEqual(requested_windows[1][0], 1760000050000 - 3000)
+            self.assertEqual(requested_windows[1][0], ts_close - 3000)
             self.assertEqual(body2["inserted"], 1)
             self.assertEqual(body2["updated"], 1)  # overlapping deal 102 updated without duplicating
 
@@ -1194,8 +1202,8 @@ class TestLifeHubAPI(unittest.TestCase):
         from app.services import ctrader_service
 
         cst = datetime.timezone(datetime.timedelta(hours=8))
-        open_dt = datetime.datetime(2026, 11, 20, 23, 35, 0, tzinfo=cst)
-        close_dt = datetime.datetime(2026, 11, 21, 1, 20, 0, tzinfo=cst)
+        open_dt = datetime.datetime(2026, 12, 20, 23, 35, 0, tzinfo=cst)
+        close_dt = datetime.datetime(2026, 12, 21, 1, 20, 0, tzinfo=cst)
         open_ms = int(open_dt.timestamp() * 1000)
         close_ms = int(close_dt.timestamp() * 1000)
 
@@ -1229,7 +1237,7 @@ class TestLifeHubAPI(unittest.TestCase):
                     "• 止盈价格：$3,583.18 (距开仓 $35.98)",
                     "• 成交手数：0.02 手 (XAUUSD)",
                     "• 订单/持仓：#403576173 / #663450252",
-                    "• 北京时间：2026-11-20 23:35:00",
+                    "• 北京时间：2026-12-20 23:35:00",
                     "• 模型名称：纽约ZScore极值反转",
                     "• 动态风控：初始止损 2.0x / 止盈 3.0x M5 ATR；浮盈达 1.7x ATR 上移止损锁 +0.15x 保本",
                     "• 最长持仓：105分钟 (1小时45分钟)；周五20:00 UTC清仓",
@@ -1267,7 +1275,7 @@ class TestLifeHubAPI(unittest.TestCase):
                     "• 平仓价格：$3,531.25",
                     "• 成交手数：0.02 手 (XAUUSD)",
                     "• 持仓编号：#663450252",
-                    "• 北京时间：2026-11-21 01:20:00",
+                    "• 北京时间：2026-12-21 01:20:00",
                     "• 模型名称：纽约ZScore极值反转",
                     "• 止盈止损：初始止损 2.0x / 止盈 3.0x M5 ATR；浮盈达 1.7x ATR 上移止损锁 +0.15x 保本",
                     "• 最长持仓：105分钟 (1小时45分钟)；周五20:00 UTC清仓",
@@ -3256,6 +3264,55 @@ class TestLifeHubAPI(unittest.TestCase):
         with get_conn() as conn:
             conn.execute("DELETE FROM ctrader_deals")
         update_settings({"bark_enabled": "0"})
+
+    def test_36_ctrader_cutoff_20261201_and_hide_manual_orders(self) -> None:
+        """Verify pre-2026-12-01 deals are never fetched/shown and manual (unlabeled) orders are hidden everywhere."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from app.db import get_conn, now_iso
+
+        sh_tz = ZoneInfo("Asia/Shanghai")
+        ts = now_iso()
+
+        def _ms(y, m, d, hh, mm):
+            return int(datetime(y, m, d, hh, mm, tzinfo=sh_tz).timestamp() * 1000)
+
+        with get_conn() as conn:
+            conn.execute("DELETE FROM ctrader_deals")
+            deals = [
+                # 1. Pre-2026-12-01 bot order -> MUST be hidden
+                ("C_OLD_O", "OO1", "PO1", "ACT1", 1, "XAUUSD", "BUY", 0.02, 2650.0, 0.0, 0.0, 0.0, 0.0, "FILLED", "zs100301", "", "2026-11-30T10:00:00", _ms(2026, 11, 30, 10, 0), 0, 0.0, 0.0, 0.0, 0.0, "", "{}", ts),
+                ("C_OLD_C", "OC1", "PO1", "ACT1", 1, "XAUUSD", "SELL", 0.02, 2660.0, -0.10, 0.0, 20.10, 20.0, "FILLED", "zs100301", "", "2026-11-30T12:00:00", _ms(2026, 11, 30, 12, 0), 1, 2650.0, 0.0, 0.0, 10020.0, "", "{}", ts),
+                # 2. Post-2026-12-01 manual order (empty label) -> MUST be hidden
+                ("C_MAN_O", "OM1", "PM1", "ACT1", 1, "XAUUSD", "BUY", 0.10, 2655.0, 0.0, 0.0, 0.0, 0.0, "FILLED", "", "", "2026-12-01T14:00:00", _ms(2026, 12, 1, 14, 0), 0, 0.0, 0.0, 0.0, 0.0, "", "{}", ts),
+                ("C_MAN_C", "OCM1", "PM1", "ACT1", 1, "XAUUSD", "SELL", 0.10, 2650.0, -0.50, 0.0, -50.0, -50.50, "FILLED", "", "", "2026-12-01T15:00:00", _ms(2026, 12, 1, 15, 0), 1, 2655.0, 0.0, 0.0, 9969.50, "", "{}", ts),
+                # 3. Post-2026-12-01 bot order -> MUST be shown
+                ("C_BOT_O", "OB1", "PB1", "ACT1", 1, "XAUUSD", "BUY", 0.03, 2650.0, 0.0, 0.0, 0.0, 0.0, "FILLED", "zs100301", "", "2026-12-01T16:00:00", _ms(2026, 12, 1, 16, 0), 0, 0.0, 0.0, 0.0, 0.0, "", "{}", ts),
+                ("C_BOT_C", "OCB1", "PB1", "ACT1", 1, "XAUUSD", "SELL", 0.03, 2662.0, -0.18, 0.0, 36.18, 36.0, "FILLED", "zs100301", "", "2026-12-01T17:30:00", _ms(2026, 12, 1, 17, 30), 1, 2650.0, 0.0, 0.0, 10036.0, "", "{}", ts),
+            ]
+            conn.executemany(
+                """INSERT INTO ctrader_deals
+                (deal_id, order_id, position_id, account_id, symbol_id, symbol_name, side, volume, price,
+                 commission, swap, gross_profit, net_profit, status, label, comment, executed_at, execution_ms,
+                 is_closing, entry_price, stop_loss, take_profit, account_balance, pushed_at, raw_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                deals,
+            )
+
+        r_deals = self.client.get("/api/ctrader/deals").json()
+        self.assertEqual(r_deals["stats"]["total_trades"], 1)
+        self.assertEqual(r_deals["stats"]["total_deals"], 2)
+        self.assertAlmostEqual(r_deals["stats"]["total_net_profit"], 36.0, places=2)
+        self.assertEqual(r_deals["trades"][0]["label"], "zs100301")
+
+        r_sum = self.client.get("/api/ctrader/daily-summary?session_date=2026-12-02").json()
+        self.assertEqual(r_sum["overall"]["trades"], 1)
+        self.assertAlmostEqual(r_sum["overall"]["net"], 36.0, places=2)
+        self.assertEqual(len(r_sum["models"]), 1)
+        self.assertEqual(r_sum["models"][0]["label"], "zs100301")
+
+        with get_conn() as conn:
+            conn.execute("DELETE FROM ctrader_deals")
 
 
 if __name__ == "__main__":

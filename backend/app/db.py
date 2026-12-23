@@ -727,6 +727,21 @@ def init_db(seed_demo: bool = True) -> None:
         conn.execute("DROP TABLE IF EXISTS fleet_audit_logs")
         conn.execute("DELETE FROM settings WHERE key LIKE 'fleet_audit_%'")
 
+        # One-time migration: retain only cTrader deals from 2026-12-01 onwards
+        cutoff_mig = conn.execute("SELECT value FROM settings WHERE key = 'ctrader_min_20261201_cleanup_v1'").fetchone()
+        if not cutoff_mig:
+            conn.execute(
+                """
+                DELETE FROM ctrader_deals
+                WHERE (execution_ms > 0 AND execution_ms < 1764518400000)
+                   OR ((execution_ms IS NULL OR execution_ms <= 0) AND substr(executed_at, 1, 10) < '2026-12-01')
+                """
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('ctrader_min_20261201_cleanup_v1', '1', ?)",
+                (ts,),
+            )
+
         # Migrate legacy per-module proxy URLs into global_proxy_url if not yet populated
         gp_row = conn.execute("SELECT value FROM settings WHERE key = 'global_proxy_url'").fetchone()
         if gp_row and not (gp_row["value"] or "").strip():

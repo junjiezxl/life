@@ -9,7 +9,12 @@ from zoneinfo import ZoneInfo
 from ..db import get_all_settings, get_conn, now_iso, update_settings
 from .bark_service import has_any_push_channel, send_bark_push
 from .ctrader_model_rules import SERIES_RULES_BY_CODE, resolve_ctrader_model_rule
-from .ctrader_service import group_deals_into_trades
+from .ctrader_service import (
+    CTRADER_MIN_START_DATE,
+    get_min_order_ms,
+    group_deals_into_trades,
+    is_manual_order_label,
+)
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 NY_TZ = ZoneInfo("America/New_York")
@@ -257,32 +262,40 @@ def compute_daily_session_summary(
         walk_back_to_trading_day=walk_back_to_trading_day,
     )
 
-    sql = "SELECT * FROM ctrader_deals"
-    params: List[Any] = []
+    min_ms = get_min_order_ms()
+    clauses = [
+        "(execution_ms >= ? OR ((execution_ms IS NULL OR execution_ms <= 0) AND executed_at >= ?))"
+    ]
+    params: List[Any] = [min_ms, CTRADER_MIN_START_DATE]
     if (account_id or "").strip():
-        sql += " WHERE account_id = ?"
+        clauses.append("account_id = ?")
         params.append(account_id.strip())
-    sql += " ORDER BY executed_at ASC, execution_ms ASC"
+    sql = "SELECT * FROM ctrader_deals WHERE " + " AND ".join(clauses) + " ORDER BY executed_at ASC, execution_ms ASC"
 
     with get_conn() as conn:
         raw_deals = [dict(r) for r in conn.execute(sql, params).fetchall()]
         acct_rows = [
             str(r["account_id"])
             for r in conn.execute(
-                "SELECT DISTINCT account_id FROM ctrader_deals WHERE account_id != '' ORDER BY account_id"
+                "SELECT DISTINCT account_id FROM ctrader_deals WHERE account_id != '' AND (execution_ms >= ? OR ((execution_ms IS NULL OR execution_ms <= 0) AND executed_at >= ?)) ORDER BY account_id",
+                (min_ms, CTRADER_MIN_START_DATE),
             ).fetchall()
         ]
 
-    all_trades = group_deals_into_trades(raw_deals)
+    all_trades = [
+        t
+        for t in group_deals_into_trades(raw_deals)
+        if not is_manual_order_label(str(t.get("label") or ""))
+    ]
     open_trades = [t for t in all_trades if t.get("status") in ("open", "partial")]
     closed_trades = [t for t in all_trades if t.get("status") != "open"]
 
-    open_ms = win["open_ms"]
+    eff_open_ms = max(win["open_ms"], min_ms)
     close_ms_buf = win["close_ms_buffered"]
     session_closed: List[Dict[str, Any]] = []
     for t in closed_trades:
         cms = _trade_close_ms(t)
-        if open_ms <= cms <= close_ms_buf:
+        if eff_open_ms <= cms <= close_ms_buf:
             session_closed.append(t)
 
     overall = _calc_trade_group_metrics(session_closed)

@@ -56,7 +56,7 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<CTraderSyncStatus | null>(null);
   const [showHistoryPanel, setShowHistoryPanel] = useState(false);
-  const [historyStartDate, setHistoryStartDate] = useState<string>('2026-10-01');
+  const [historyStartDate, setHistoryStartDate] = useState<string>('2026-12-01');
   const [historyEndDate, setHistoryEndDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [historyPushBark, setHistoryPushBark] = useState(false);
 
@@ -404,7 +404,8 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
   const applyHistoryDaysPreset = (presetDays: number) => {
     const end = new Date();
     const start = new Date(end.getTime() - presetDays * 86400 * 1000);
-    setHistoryStartDate(start.toISOString().slice(0, 10));
+    const rawStart = start.toISOString().slice(0, 10);
+    setHistoryStartDate(rawStart < '2026-12-01' ? '2026-12-01' : rawStart);
     setHistoryEndDate(end.toISOString().slice(0, 10));
   };
 
@@ -457,6 +458,8 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
   const filteredTrades = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     return trades.filter((t) => {
+      const lbl = (t.label || '').trim();
+      if (!lbl || lbl === '手动订单') return false;
       if (algoFilter !== 'ALL' && getAlgoKey(t) !== algoFilter) return false;
       if (symbolFilter !== 'ALL' && t.symbol_name !== symbolFilter) return false;
       if (sideFilter !== 'ALL' && t.side !== sideFilter) return false;
@@ -1258,10 +1261,10 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
                 拉取指定周期历史成交数据（自动按 7 天分段 + 限频防截断）
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                默认「增量拉取最新」从库内最后一笔提前 3 秒开始，避免同一毫秒并发遗漏；如需补齐更早记录，可在此拉取完整区间。
+                默认「增量拉取最新」从库内最后一笔提前 3 秒开始，仅获取 2026-12-01 之后的策略订单（自动隐藏手动订单）。
                 {dealStats && dealStats.total_deals > 0 && (
                   <span className="ml-1 text-slate-700 font-medium">
-                    当前库内共 {dealStats.total_trades ?? trades.length} 笔订单（{dealStats.total_deals} 条开平仓原始成交，
+                    当前库内共 {dealStats.total_trades ?? trades.length} 笔策略订单（{dealStats.total_deals} 条开平仓原始成交，
                     {(dealStats.earliest_executed_at || '').replace('T', ' ').slice(0, 16) || '—'} ~{' '}
                     {(dealStats.latest_executed_at || '').replace('T', ' ').slice(0, 16) || '—'}）
                   </span>
@@ -1272,12 +1275,12 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setHistoryStartDate('2026-10-01');
+                  setHistoryStartDate('2026-12-01');
                   setHistoryEndDate(new Date().toISOString().slice(0, 10));
                 }}
                 className="rounded-lg border border-amber-200 bg-white px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100 cursor-pointer"
               >
-                2026-10-01 至今
+                2026-12-01 至今
               </button>
               <button
                 type="button"
@@ -1312,11 +1315,12 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
 
           <div className="flex flex-wrap items-end gap-3">
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-600">开始日期</label>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">开始日期 (≥2026-12-01)</label>
               <input
                 type="date"
+                min="2026-12-01"
                 value={historyStartDate}
-                onChange={(e) => setHistoryStartDate(e.target.value)}
+                onChange={(e) => setHistoryStartDate(e.target.value < '2026-12-01' ? '2026-12-01' : e.target.value)}
                 className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-amber-500"
               />
             </div>
@@ -1324,6 +1328,7 @@ export const CTraderOrdersView: React.FC<CTraderOrdersViewProps> = ({
               <label className="mb-1 block text-[11px] font-medium text-slate-600">结束日期</label>
               <input
                 type="date"
+                min="2026-12-01"
                 value={historyEndDate}
                 onChange={(e) => setHistoryEndDate(e.target.value)}
                 className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-amber-500"
