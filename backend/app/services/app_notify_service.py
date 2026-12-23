@@ -146,36 +146,6 @@ def list_inbox(limit: int = 100) -> List[Dict[str, Any]]:
     ]
 
 
-def classify_stocks_state(overview: Dict[str, Any]) -> str:
-    """Distinguish unconfigured, sync failure, and an empty book.
-
-    Positions and errors already present on the overview are left untouched.
-    """
-    summary = overview.get("summary") or {}
-    sync = overview.get("sync_status") or {}
-    gateway = overview.get("gateway_status") or {}
-    configured = bool(summary.get("configured"))
-    positions = overview.get("positions") or []
-    has_book = bool(
-        positions
-        or summary.get("latest_report_date")
-        or overview.get("trades")
-        or overview.get("daily_equity")
-        or overview.get("accounts")
-    )
-    flex_failed = bool(sync.get("last_error")) or str(sync.get("phase") or "") == "error"
-    gateway_failed = str(gateway.get("phase") or "") == "error" and bool(gateway.get("last_error"))
-    if not configured and not has_book:
-        return "unconfigured"
-    if flex_failed or (gateway_failed and not has_book):
-        return "sync_error"
-    if not configured:
-        return "ok" if has_book else "unconfigured"
-    if not has_book:
-        return "empty"
-    return "ok"
-
-
 async def apply_harmony_fanout(
     bark_res: Dict[str, Any],
     *,

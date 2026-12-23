@@ -1,132 +1,112 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Bell,
-  FileText,
-  LayoutDashboard,
+  Activity,
   LogOut,
-  RefreshCw,
+  Menu,
   Settings,
   Smartphone,
   Sparkles,
-  User,
-  Wallet,
+  X,
 } from 'lucide-react';
 import { api, setUnauthorizedHandler } from './api';
-import { DashboardView } from './components/DashboardView';
-import { FinanceSettlementView } from './components/FinanceSettlementView';
+import type { AuthStatus, CTraderMarketStatus, HealthResponse, TabKey } from './types';
 import { CTraderOrdersView } from './components/CTraderOrdersView';
-import { Activity, Grid3x3, TrendingUp } from 'lucide-react';
-import { IbkrView } from './components/IbkrView';
-import { StockGridView } from './components/StockGridView';
 import { LoginView } from './components/LoginView';
-import { NotesExtractorView } from './components/NotesExtractorView';
 import { PhoneNumbersView } from './components/PhoneNumbersView';
-import { RemindersChatView } from './components/RemindersChatView';
-import { SettingsView, type SettingsTabKey } from './components/SettingsView';
-import type { CTraderMarketStatus, DashboardData, TabKey } from './types';
+import { SettingsTabKey, SettingsView } from './components/SettingsView';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { key: 'dashboard', label: '展示面板', icon: LayoutDashboard },
-  { key: 'reminders', label: '提醒 & AI 对话', icon: Bell },
-  { key: 'notes', label: '思源笔记提取', icon: FileText },
-  { key: 'phones', label: '手机号码管理', icon: Smartphone },
-  { key: 'finance', label: '个人财务 & 结账', icon: Wallet },
-  { key: 'grids', label: '股票网格记账', icon: Grid3x3 },
   { key: 'ctrader', label: 'cTrader 行情 & 订单', icon: Activity },
-  { key: 'ibkr', label: 'IBKR 交易网关', icon: TrendingUp },
+  { key: 'phones', label: '手机号码管理', icon: Smartphone },
   { key: 'settings', label: '系统设置', icon: Settings },
 ];
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
-  const [settingsTab, setSettingsTab] = useState<SettingsTabKey>('proxy');
-  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<TabKey>('ctrader');
+  const [settingsTab, setSettingsTab] = useState<SettingsTabKey>('ctrader');
+  const [buildInfo, setBuildInfo] = useState<HealthResponse['build'] | null>(null);
+  const [marketStatus, setMarketStatus] = useState<CTraderMarketStatus | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [authChecking, setAuthChecking] = useState(true);
-  const [authenticated, setAuthenticated] = useState(false);
-  const [setupRequired, setSetupRequired] = useState(false);
-  const [username, setUsername] = useState<string>('admin');
+  const [authStatus, setAuthStatus] = useState<AuthStatus>({
+    authenticated: false,
+    setup_required: false,
+    username: null,
+    active_sessions: 0,
+  });
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [marketStatus, setMarketStatus] = useState<CTraderMarketStatus | null>(null);
 
-  const notify = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => {
-      setToast((curr) => (curr === msg ? null : curr));
-    }, 4000);
-  };
+  }, []);
 
-  const loadDashboard = async () => {
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const loadHealth = useCallback(async () => {
     try {
-      const data = await api.getDashboard();
-      setDashboard(data);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : '连接后端服务失败');
-    } finally {
-      setLoading(false);
+      const h = await api.getHealth();
+      setBuildInfo(h.build || null);
+    } catch {
+      // ignore
     }
-  };
+  }, []);
 
-  const checkAuthAndLoad = async () => {
+  const loadMarketStatus = useCallback(async () => {
+    try {
+      const m = await api.getCTraderMarketStatus();
+      setMarketStatus(m);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const checkAuth = useCallback(async () => {
     setAuthChecking(true);
     try {
-      const status = await api.getAuthStatus();
-      setSetupRequired(status.setup_required);
-      setAuthenticated(status.authenticated);
-      if (status.username) setUsername(status.username);
-      if (status.authenticated) {
-        await loadDashboard();
-      } else {
-        setLoading(false);
-      }
-    } catch (err) {
-      setAuthNotice(err instanceof Error ? err.message : '连接后端服务失败');
-      setLoading(false);
+      const st = await api.getAuthStatus();
+      setAuthStatus(st);
+    } catch {
+      // ignore
     } finally {
       setAuthChecking(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      setAuthenticated(false);
-      setSetupRequired(false);
-      setDashboard(null);
-      setMarketStatus(null);
-      setAuthNotice('登录状态已失效，请重新登录');
+      setAuthNotice('登录状态已过期，请重新登录');
+      setAuthStatus((prev) => ({ ...prev, authenticated: false }));
     });
-    checkAuthAndLoad();
     return () => setUnauthorizedHandler(null);
   }, []);
 
   useEffect(() => {
-    if (!authenticated) return;
-    let active = true;
-    const pullMarket = async () => {
-      try {
-        const st = await api.getCTraderMarketStatus();
-        if (active) setMarketStatus(st);
-      } catch {
-        // ignore transient polling errors
-      }
-    };
-    pullMarket();
-    const timer = window.setInterval(pullMarket, 2000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [authenticated]);
+    checkAuth();
+    loadHealth();
+  }, [checkAuth, loadHealth]);
 
-  const handleAuthenticated = async (loggedInUser: string) => {
-    setUsername(loggedInUser);
-    setAuthenticated(true);
-    setSetupRequired(false);
+  useEffect(() => {
+    if (!authStatus.authenticated) return;
+    loadMarketStatus();
+    const timer = window.setInterval(loadMarketStatus, 15000);
+    return () => window.clearInterval(timer);
+  }, [authStatus.authenticated, loadMarketStatus]);
+
+  const handleAuthenticated = async (username: string) => {
     setAuthNotice(null);
-    setLoading(true);
-    await loadDashboard();
+    setAuthStatus({
+      authenticated: true,
+      setup_required: false,
+      username,
+      active_sessions: 1,
+    });
+    await Promise.all([loadHealth(), loadMarketStatus()]);
   };
 
   const handleLogout = async () => {
@@ -135,267 +115,222 @@ export function App() {
     } catch {
       // ignore
     }
-    setAuthenticated(false);
-    setDashboard(null);
-    setAuthNotice('已安全退出登录');
+    setAuthNotice(null);
+    setAuthStatus({
+      authenticated: false,
+      setup_required: false,
+      username: null,
+      active_sessions: 0,
+    });
+  };
+
+  const handleNavClick = (key: TabKey) => {
+    if (key === 'settings') {
+      setSettingsTab('ctrader');
+    }
+    setActiveTab(key);
+    setMobileMenuOpen(false);
+  };
+
+  const navigateSettings = (subTab: SettingsTabKey = 'ctrader') => {
+    setSettingsTab(subTab);
+    setActiveTab('settings');
+    setMobileMenuOpen(false);
+  };
+
+  const renderPageTitle = () => {
+    const found = NAV_ITEMS.find((i) => i.key === activeTab);
+    return found ? found.label : 'LifeHub';
   };
 
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 text-sm text-slate-500">
-        正在检查登录状态...
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 text-sm">
+        正在验证安全会话...
       </div>
     );
   }
 
-  if (!authenticated) {
+  if (!authStatus.authenticated) {
     return (
       <LoginView
-        setupRequired={setupRequired}
+        setupRequired={authStatus.setup_required}
         notice={authNotice}
         onAuthenticated={handleAuthenticated}
       />
     );
   }
 
+  const xauQuote = marketStatus?.quotes?.XAUUSD;
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
-      {/* Sidebar */}
-      <aside className="w-full lg:w-64 lg:sticky lg:top-0 lg:h-screen bg-white border-b lg:border-b-0 lg:border-r border-slate-200/80 flex flex-col shrink-0">
-        <div className="px-5 py-4 flex items-center justify-between lg:justify-start gap-3 border-b border-slate-100">
-          <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-xs">
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="font-bold text-slate-900 leading-tight">LifeHub</div>
-              <div className="text-[11px] text-slate-400">个人提醒 · 笔记 · 财务中心</div>
-            </div>
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex w-64 flex-col border-r border-slate-200/80 bg-white">
+        <div className="flex items-center gap-2.5 px-5 py-5 border-b border-slate-100">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+            <Sparkles className="h-5 w-5" />
           </div>
-          <div className="flex items-center gap-1 lg:hidden">
-            <button
-              onClick={loadDashboard}
-              title="刷新数据"
-              className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 cursor-pointer"
-            >
-              <RefreshCw className="h-4 w-4" />
-            </button>
-            <button
-              onClick={handleLogout}
-              title="退出登录"
-              className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-rose-600 cursor-pointer"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+          <div>
+            <div className="text-sm font-bold tracking-tight text-slate-900">LifeHub</div>
+            <div className="text-[11px] text-slate-400">cTrader 量化与个人工具中心</div>
           </div>
         </div>
 
-        <nav className="flex lg:flex-col gap-1 p-3 overflow-x-auto">
+        <nav className="flex-1 p-3 space-y-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.key;
             return (
               <button
                 key={item.key}
-                onClick={() => setActiveTab(item.key)}
-                className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium whitespace-nowrap transition cursor-pointer ${
+                onClick={() => handleNavClick(item.key)}
+                className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition cursor-pointer ${
                   active
                     ? 'bg-indigo-50 text-indigo-700'
-                    : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
               >
                 <Icon className={`h-4 w-4 ${active ? 'text-indigo-600' : 'text-slate-400'}`} />
-                <span>{item.label}</span>
+                <span className="flex-1 text-left">{item.label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="hidden lg:block mt-auto p-4 border-t border-slate-100 space-y-2.5 text-[11px] text-slate-500">
-          {marketStatus && (marketStatus.configured || Object.keys(marketStatus.quotes || {}).length > 0) && (() => {
-            const quotes = marketStatus.quotes || {};
-            const keys = Object.keys(quotes);
-            const primaryKey =
-              keys.find((k) => k.toUpperCase() === 'XAUUSD') ||
-              keys.find((k) => k.toUpperCase().startsWith('XAUUSD')) ||
-              keys.find((k) => k.toUpperCase() === 'GOLD') ||
-              keys[0];
-            const q = primaryKey ? quotes[primaryKey] : null;
-            const ageSec = q ? (Date.now() - q.timestamp) / 1000 : null;
-            const fresh = ageSec !== null && ageSec >= -5 && ageSec <= 15 && marketStatus.status === 'streaming';
-            return (
-              <button
-                type="button"
-                onClick={() => setActiveTab('ctrader')}
-                className="w-full text-left rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 hover:border-amber-300 hover:bg-amber-50/30 transition cursor-pointer space-y-1.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800">{q?.symbol || marketStatus.symbols[0] || 'XAUUSD'}</span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                      fresh
-                        ? 'bg-emerald-100 text-emerald-700'
-                        : marketStatus.status === 'connecting' || marketStatus.status === 'reconnecting'
-                          ? 'bg-amber-100 text-amber-700'
-                          : 'bg-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {fresh
-                      ? '实时'
-                      : marketStatus.status === 'connecting'
-                        ? '连接中'
-                        : marketStatus.status === 'reconnecting'
-                          ? '重连中'
-                          : q
-                            ? '停更'
-                            : '待机'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 font-mono">
-                  <div>
-                    <div className="text-[10px] text-slate-400">Bid 卖出</div>
-                    <div className="text-xs font-bold text-emerald-700">{q ? q.bid.toFixed(2) : '—'}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-slate-400">Ask 买入</div>
-                    <div className="text-xs font-bold text-rose-700">{q ? q.ask.toFixed(2) : '—'}</div>
-                  </div>
-                </div>
-              </button>
-            );
-          })()}
-          {dashboard && (
-            <>
-              <div className="flex items-center justify-between">
-                <span>AI 引擎</span>
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
-                  {dashboard.config_status.ai_provider === 'local_fallback'
-                    ? '本地智能解析'
-                    : dashboard.config_status.ai_provider}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>思源接入</span>
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
-                  {dashboard.config_status.siyuan_mode}
-                </span>
-              </div>
-              {dashboard.config_status.build && (
-                <div
-                  className="flex items-center justify-between"
-                  title={`${dashboard.config_status.build.commit_msg || ''}\n构建: ${dashboard.config_status.build.build_time || '-'} (${dashboard.config_status.build.sha})`}
-                >
-                  <span>运行版本</span>
-                  <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-medium text-slate-700">
-                    {dashboard.config_status.build.version || dashboard.config_status.build.sha}
-                  </span>
-                </div>
-              )}
-            </>
-          )}
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
-              <User className="h-3.5 w-3.5 text-indigo-600" />
-              {username}
+        <div className="p-4 border-t border-slate-100 text-[11px] text-slate-500 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span>行情连接</span>
+            <span className="font-medium text-slate-700">
+              {marketStatus?.status === 'streaming'
+                ? '实时订阅中'
+                : marketStatus?.configured
+                  ? marketStatus.status
+                  : '未配置'}
             </span>
-            <button
-              onClick={handleLogout}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              退出
-            </button>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>版本标识</span>
+            <span className="font-mono text-slate-700">
+              {buildInfo ? `${buildInfo.version} (${buildInfo.sha})` : 'dev'}
+            </span>
           </div>
         </div>
       </aside>
 
-      {/* Main Content */}
-      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
-        <header className="mb-6 flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">
-              {NAV_ITEMS.find((i) => i.key === activeTab)?.label}
-            </h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {new Date().toLocaleDateString('zh-CN', {
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric',
-                weekday: 'long',
+      {/* Mobile Sidebar Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <div className="fixed inset-0 bg-slate-900/30" onClick={() => setMobileMenuOpen(false)} />
+          <aside className="relative z-50 w-64 bg-white h-full flex flex-col border-r border-slate-200 p-4">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-indigo-600" />
+                <span className="font-bold text-sm">LifeHub</span>
+              </div>
+              <button onClick={() => setMobileMenuOpen(false)} className="p-1 text-slate-500">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <nav className="space-y-1">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    onClick={() => handleNavClick(item.key)}
+                    className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium ${
+                      active ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span className="flex-1 text-left">{item.label}</span>
+                  </button>
+                );
               })}
-            </p>
+            </nav>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/80 bg-white/90 backdrop-blur px-4 sm:px-8 py-3.5">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div>
+              <h1 className="text-lg font-bold text-slate-900">{renderPageTitle()}</h1>
+            </div>
           </div>
-          <button
-            onClick={loadDashboard}
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> 刷新面板
-          </button>
+
+          <div className="flex items-center gap-2 text-xs">
+            {xauQuote && (
+              <button
+                onClick={() => handleNavClick('ctrader')}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-3 py-1 font-mono text-amber-800 hover:bg-amber-100 cursor-pointer"
+                title="点击查看 cTrader 实时 Tick 与订单"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>XAU {xauQuote.bid.toFixed(2)}</span>
+              </button>
+            )}
+            {authStatus.username && (
+              <span className="hidden md:inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">
+                {authStatus.username}
+              </span>
+            )}
+            <button
+              onClick={handleLogout}
+              title="退出登录"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-slate-600 hover:bg-slate-50 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">退出</span>
+            </button>
+          </div>
         </header>
 
-        {toast && (
-          <div className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs font-medium text-indigo-800 shadow-xs">
-            {toast}
-          </div>
-        )}
+        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+          {activeTab === 'ctrader' && (
+            <CTraderOrdersView
+              onNotify={showToast}
+              onNavigateSettings={() => navigateSettings('ctrader')}
+            />
+          )}
 
-        {loading || !dashboard ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-400">
-            正在加载个人面板数据...
-          </div>
-        ) : (
-          <>
-            {activeTab === 'dashboard' && (
-              <DashboardView
-                data={dashboard}
-                onRefresh={loadDashboard}
-                onNavigate={setActiveTab}
-                onNotify={notify}
-              />
-            )}
-            {activeTab === 'reminders' && (
-              <RemindersChatView onRefreshDashboard={loadDashboard} onNotify={notify} />
-            )}
-            {activeTab === 'notes' && (
-              <NotesExtractorView onRefreshDashboard={loadDashboard} onNotify={notify} />
-            )}
-            {activeTab === 'phones' && (
-              <PhoneNumbersView onRefreshDashboard={loadDashboard} onNotify={notify} />
-            )}
-            {activeTab === 'finance' && (
-              <FinanceSettlementView onRefreshDashboard={loadDashboard} onNotify={notify} />
-            )}
-            {activeTab === 'grids' && <StockGridView onNotify={notify} />}
-            {activeTab === 'ctrader' && (
-              <CTraderOrdersView
-                onNotify={notify}
-                onNavigateSettings={() => {
-                  setSettingsTab('ctrader');
-                  setActiveTab('settings');
-                }}
-              />
-            )}
-            {activeTab === 'ibkr' && (
-              <IbkrView
-                onNotify={notify}
-                onNavigateSettings={() => {
-                  setSettingsTab('ibkr');
-                  setActiveTab('settings');
-                }}
-              />
-            )}
-            {activeTab === 'settings' && (
-              <SettingsView
-                currentUsername={username}
-                initialTab={settingsTab}
-                onUsernameChanged={setUsername}
-                onRefreshDashboard={loadDashboard}
-                onNotify={notify}
-              />
-            )}
-          </>
-        )}
-      </main>
+          {activeTab === 'phones' && (
+            <PhoneNumbersView
+              onRefreshDashboard={loadHealth}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              currentUsername={authStatus.username || 'admin'}
+              initialTab={settingsTab}
+              onUsernameChanged={(newName) =>
+                setAuthStatus((prev) => ({ ...prev, username: newName }))
+              }
+              onRefreshDashboard={loadHealth}
+              onNotify={showToast}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

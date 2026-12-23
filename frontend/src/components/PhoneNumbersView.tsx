@@ -15,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../api';
-import type { Account, PhoneNumber, PhoneNumbersResponse } from '../types';
+import type { PhoneNumber, PhoneNumbersResponse } from '../types';
 import { formatCurrency, formatMoney } from '../utils/format';
 
 interface Props {
@@ -164,7 +164,6 @@ export const PhoneNumbersView: React.FC<Props> = ({ onRefreshDashboard, onNotify
       urgent_keep_alive_count: 0,
     },
   });
-  const [accounts, setAccounts] = useState<Account[]>([]);
   const [maskNumbers, setMaskNumbers] = useState(false);
   const [regionFilter, setRegionFilter] = useState<'all' | 'cn' | 'overseas' | 'urgent' | 'subcards'>('all');
 
@@ -178,18 +177,12 @@ export const PhoneNumbersView: React.FC<Props> = ({ onRefreshDashboard, onNotify
   const [costKind, setCostKind] = useState<'topup' | 'monthly_fee' | 'extra_cost'>('topup');
   const [costAmount, setCostAmount] = useState('');
   const [costDesc, setCostDesc] = useState('');
-  const [costSyncFinance, setCostSyncFinance] = useState(true);
   const [costMarkKeepAlive, setCostMarkKeepAlive] = useState(true);
-  const [costAccountId, setCostAccountId] = useState('');
 
   const loadAll = async () => {
     try {
-      const [phoneRes, accRes] = await Promise.all([api.listPhoneNumbers(), api.listAccounts()]);
+      const phoneRes = await api.listPhoneNumbers();
       setData(phoneRes);
-      setAccounts(accRes.accounts);
-      if (!costAccountId && accRes.accounts.length > 0) {
-        setCostAccountId(String(accRes.accounts[0].id));
-      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '加载手机号码数据失败');
     }
@@ -323,7 +316,7 @@ export const PhoneNumbersView: React.FC<Props> = ({ onRefreshDashboard, onNotify
 
   const handleSyncReminders = async () => {
     const res = await api.syncPhoneReminders();
-    onNotify(res.created_count > 0 ? `已按各号码保号规则生成 ${res.created_count} 条提前提醒` : '当前各号码均未进入提前提醒期');
+    onNotify(res.created_count > 0 ? `已触发并推送 ${res.created_count} 条保号提醒` : '当前各号码均未进入提前提醒期');
     onRefreshDashboard();
   };
 
@@ -336,16 +329,12 @@ export const PhoneNumbersView: React.FC<Props> = ({ onRefreshDashboard, onNotify
         kind: costKind,
         amount: Number(costAmount),
         description: costDesc,
-        sync_to_finance: costSyncFinance,
-        account_id: costAccountId ? Number(costAccountId) : null,
         mark_keep_alive: shouldKeepAlive,
       });
       onNotify(
         shouldKeepAlive
           ? '已记录充值并自动完成本次保号打卡，下期保号日期已顺延！'
-          : costSyncFinance
-            ? '已更新通信费用并同步写入个人财务流水'
-            : '已更新该号码话费/通信费用',
+          : '已更新该号码话费/通信费用',
       );
       setCostPhone(null);
       setCostAmount('');
@@ -787,7 +776,7 @@ export const PhoneNumbersView: React.FC<Props> = ({ onRefreshDashboard, onNotify
             </h3>
             <button type="button" onClick={() => setCostPhone(null)} className="text-xs text-slate-500">关闭</button>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <select
               value={costKind}
               onChange={(e) => setCostKind(e.target.value as typeof costKind)}
@@ -813,28 +802,9 @@ export const PhoneNumbersView: React.FC<Props> = ({ onRefreshDashboard, onNotify
               placeholder="备注说明（可选）"
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
             />
-            <select
-              value={costAccountId}
-              onChange={(e) => setCostAccountId(e.target.value)}
-              disabled={!costSyncFinance}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs disabled:opacity-50"
-            >
-              <option value="">不绑定财务账户</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>扣款账户：{a.name}</option>
-              ))}
-            </select>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4">
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={costSyncFinance}
-                  onChange={(e) => setCostSyncFinance(e.target.checked)}
-                />
-                <span>同步折算为人民币记入「个人财务 & 结账」流水</span>
-              </label>
               {costKind === 'topup' && costPhone.keep_alive_cycle_days > 0 && (
                 <label className="inline-flex items-center gap-2 text-xs text-teal-700 font-medium cursor-pointer">
                   <input
