@@ -1,4 +1,4 @@
-export type TabKey = 'ctrader' | 'phones' | 'settings';
+export type TabKey = 'ctrader' | 'hsbc' | 'phones' | 'settings';
 
 export interface CTraderDeal {
   deal_id: string;
@@ -309,4 +309,105 @@ export interface HealthResponse {
     build_time: string;
     commit_msg: string;
   };
+}
+
+export interface HsbcGmailStatus {
+  connected: boolean;
+  email: string;
+  configured: boolean;
+  redirect_uri?: string;
+  connected_at?: string;
+}
+
+export interface HsbcModuleStatus {
+  gmail: HsbcGmailStatus;
+  last_sync_at: string;
+  last_sync_message: string;
+  last_sync_inserted: number;
+  trade_count: number;
+  bark_daily_enabled: boolean;
+  bark_configured: boolean;
+  last_scheduled_sync_date?: string;
+  timezone: string;
+}
+
+export interface HsbcLot {
+  quantity: number;
+  price: number;
+  order_id: string;
+  executed_at: string;
+}
+
+export interface HsbcTrade {
+  order_id: string;
+  symbol: string;
+  name?: string;
+  side: 'buy' | 'sell' | string;
+  quantity: number;
+  price: number;
+  executed_at: string;
+  realized_pnl?: number | null;
+  message_id?: string;
+}
+
+export interface HsbcHolding {
+  symbol: string;
+  shares: number;
+  avg_cost: number | null;
+  cost_basis: number;
+  lots: HsbcLot[];
+  realized_pnl: number;
+  closed: boolean;
+  last_price?: number | null;
+  unrealized_pnl?: number | null;
+  quote_session?: string;
+}
+
+export interface HsbcGridSetting {
+  symbol: string;
+  step: number;
+  shares_per_level: number;
+  active: number;
+  updated_at?: string;
+}
+
+export interface HsbcGridRow extends HsbcHolding {
+  step: number;
+  shares_per_level: number;
+  active: boolean;
+  next_buy: number | null;
+  next_buy_2: number | null;
+  next_sell: number | null;
+  next_sell_2: number | null;
+  action: string;
+  recommendation: string;
+  quote_session?: string;
+}
+
+export interface HsbcDashboard {
+  status: HsbcModuleStatus;
+  summary: {
+    market_value: number;
+    cost_basis: number;
+    unrealized_pnl: number;
+    unrealized_pnl_pct: number | null;
+    realized_pnl: number;
+    trade_count: number;
+    open_symbols: number;
+  };
+  holdings: HsbcHolding[];
+  grid: HsbcGridRow[];
+  recommendations: HsbcGridRow[];
+  trades: HsbcTrade[];
+  settings: HsbcGridSetting[];
+  generated_at: string;
+  sync?: {
+    ok: boolean;
+    inserted: number;
+    parsed: number;
+    scanned: number;
+    message: string;
+  };
+  bark?: { ok: boolean; message?: string };
+  new_fills?: HsbcTrade[];
 }

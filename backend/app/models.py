@@ -153,3 +153,18 @@ class AuthChangePasswordRequest(BaseModel):
     current_password: str = Field(..., min_length=1, max_length=128)
     new_password: Optional[str] = Field(None, max_length=128)
     new_username: Optional[str] = Field(None, max_length=64)
+
+
+class HsbcGridSettingUpdate(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=12)
+    step: float = Field(..., gt=0)
+    shares_per_level: float = Field(1.0, gt=0)
+    active: bool = True
+
+
+class HsbcBarkToggleRequest(BaseModel):
+    enabled: bool = True
+
+
+class HsbcSyncRequest(BaseModel):
+    push: bool = False

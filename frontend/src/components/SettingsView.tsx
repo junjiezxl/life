@@ -501,7 +501,7 @@ export const SettingsView: React.FC<Props> = ({
                   <div>
                     <h3 className="text-base font-semibold text-slate-900">消息推送配置（Bark & 附加通道）</h3>
                     <p className="text-xs text-slate-500">
-                      cTrader 每日收盘汇总、成交推送、手机保号提醒与版本更新均通过这里推送到手机
+                      cTrader 每日收盘汇总、汇丰美股网格晚间简报、手机保号提醒与版本更新均通过这里推送到手机
                     </p>
                   </div>
                 </div>

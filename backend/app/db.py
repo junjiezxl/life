@@ -213,6 +213,10 @@ def init_db(seed_demo: bool = True) -> None:
             """
         )
 
+        from .services.hsbc_sync_service import ensure_hsbc_tables
+
+        ensure_hsbc_tables(conn)
+
         from .services.auth_service import ensure_env_auth_user
 
         ensure_env_auth_user(conn)

@@ -9,6 +9,9 @@ import type {
   CTraderSyncResponse,
   CTraderSyncStatus,
   HealthResponse,
+  HsbcDashboard,
+  HsbcGridSetting,
+  HsbcModuleStatus,
   PhoneNumber,
   PhoneNumbersResponse,
 } from './types';
@@ -185,4 +188,19 @@ export const api = {
     request<{ ok: boolean; status: CTraderMarketStatus }>('/api/ctrader/market/stop', { method: 'POST' }),
   restartCTraderMarket: () =>
     request<{ ok: boolean; status: CTraderMarketStatus }>('/api/ctrader/market/restart', { method: 'POST' }),
+
+  // HSBC US-stock grid
+  getHsbcDashboard: () => request<HsbcDashboard>('/api/hsbc/dashboard'),
+  connectHsbcGmail: () => request<{ ok: boolean; url: string }>('/api/hsbc/gmail/oauth/connect'),
+  disconnectHsbcGmail: () => request<{ ok: boolean; connected: boolean }>('/api/hsbc/gmail/oauth/disconnect', { method: 'POST' }),
+  syncHsbcTrades: (push = false) =>
+    request<HsbcDashboard>('/api/hsbc/sync', { method: 'POST', body: JSON.stringify({ push }) }),
+  updateHsbcGridSetting: (payload: { symbol: string; step: number; shares_per_level: number; active: boolean }) =>
+    request<{ ok: boolean; setting: HsbcGridSetting }>('/api/hsbc/grid-settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  setHsbcBarkDaily: (enabled: boolean) =>
+    request<HsbcModuleStatus>('/api/hsbc/bark-daily', { method: 'PUT', body: JSON.stringify({ enabled }) }),
+  testHsbcBark: () => request<{ ok: boolean; message?: string; title?: string; body?: string }>('/api/hsbc/bark/test', { method: 'POST' }),
 };
