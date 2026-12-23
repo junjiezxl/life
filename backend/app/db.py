@@ -3,7 +3,7 @@ import json
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, Optional
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -728,17 +728,19 @@ def init_db(seed_demo: bool = True) -> None:
         conn.execute("DELETE FROM settings WHERE key LIKE 'fleet_audit_%'")
 
         # One-time migration: retain only cTrader deals from 2026-12-01 onwards
-        cutoff_mig = conn.execute("SELECT value FROM settings WHERE key = 'ctrader_min_20261201_cleanup_v1'").fetchone()
+        cutoff_mig = conn.execute("SELECT value FROM settings WHERE key = 'ctrader_min_20261201_cleanup_v2'").fetchone()
         if not cutoff_mig:
+            min_dec_ms = int(datetime(2026, 12, 1, 0, 0, 0, tzinfo=timezone(timedelta(hours=8))).timestamp() * 1000)
             conn.execute(
                 """
                 DELETE FROM ctrader_deals
-                WHERE (execution_ms > 0 AND execution_ms < 1764518400000)
+                WHERE (execution_ms > 0 AND execution_ms < ?)
                    OR ((execution_ms IS NULL OR execution_ms <= 0) AND substr(executed_at, 1, 10) < '2026-12-01')
-                """
+                """,
+                (min_dec_ms,),
             )
             conn.execute(
-                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('ctrader_min_20261201_cleanup_v1', '1', ?)",
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('ctrader_min_20261201_cleanup_v2', '1', ?)",
                 (ts,),
             )
 
