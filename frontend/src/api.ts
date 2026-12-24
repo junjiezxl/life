@@ -192,6 +192,7 @@ export const api = {
 
   // HSBC US-stock grid
   getHsbcDashboard: () => request<HsbcDashboard>('/api/hsbc/dashboard'),
+  getHsbcStatus: () => request<HsbcModuleStatus>('/api/hsbc/status'),
   connectHsbcGmail: () => request<{ ok: boolean; url: string }>('/api/hsbc/gmail/oauth/connect'),
   disconnectHsbcGmail: () => request<{ ok: boolean; connected: boolean }>('/api/hsbc/gmail/oauth/disconnect', { method: 'POST' }),
   saveHsbcImap: (payload: { email: string; app_password: string }) =>

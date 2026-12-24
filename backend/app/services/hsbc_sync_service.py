@@ -325,7 +325,7 @@ async def sync_hsbc_emails(*, trigger: str = "manual") -> Dict[str, Any]:
             scanned, parsed, skipped, inserted_fills = await _collect_oauth_fills()
             source = "OAuth"
         else:
-            raise RuntimeError("尚未连接 Gmail。请填写 Gmail 地址和应用专用密码，或在已配置 Google OAuth 时完成授权。")
+            raise RuntimeError("尚未连接 Gmail。请到系统设置填写 Gmail 地址和应用专用密码，或在已配置 Google OAuth 时完成授权。")
 
         msg = f"通过 {source} 扫描 {scanned} 封全部执行邮件，解析 {parsed} 笔，新增 {len(inserted_fills)} 笔"
         with get_conn() as conn:
