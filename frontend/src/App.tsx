@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  CandlestickChart,
   LogOut,
   Menu,
   Settings,
@@ -11,18 +12,23 @@ import {
 import { api, setUnauthorizedHandler } from './api';
 import type { AuthStatus, CTraderMarketStatus, HealthResponse, TabKey } from './types';
 import { CTraderOrdersView } from './components/CTraderOrdersView';
+import { HsbcGridView } from './components/HsbcGridView';
 import { LoginView } from './components/LoginView';
 import { PhoneNumbersView } from './components/PhoneNumbersView';
 import { SettingsTabKey, SettingsView } from './components/SettingsView';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'ctrader', label: 'cTrader 行情 & 订单', icon: Activity },
+  { key: 'hsbc', label: '汇丰美股网格', icon: CandlestickChart },
   { key: 'phones', label: '手机号码管理', icon: Smartphone },
   { key: 'settings', label: '系统设置', icon: Settings },
 ];
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabKey>('ctrader');
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('hsbc_gmail') ? 'hsbc' : 'ctrader';
+  });
   const [settingsTab, setSettingsTab] = useState<SettingsTabKey>('ctrader');
   const [buildInfo, setBuildInfo] = useState<HealthResponse['build'] | null>(null);
   const [marketStatus, setMarketStatus] = useState<CTraderMarketStatus | null>(null);
@@ -303,6 +309,8 @@ export function App() {
               onNavigateSettings={() => navigateSettings('ctrader')}
             />
           )}
+
+          {activeTab === 'hsbc' && <HsbcGridView onNotify={showToast} />}
 
           {activeTab === 'phones' && (
             <PhoneNumbersView

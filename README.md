@@ -21,7 +21,11 @@
 5. **cTrader 实时 Tick 行情 & 订单同步 (`cTrader`)**
    - 订阅 cTrader OpenAPI 实时 Spot Tick 行情到内存并支持 WebSocket 实时推流、历史成交拉取与 Bark 推送。
    - 兼容原 `gold.36xt.com` 对外行情接口：`GET /status`、`GET /quotes`、`GET /quote/{symbol}`、`WS /ws`、`WS /ws/{symbol}`（支持可选访问 Token）。
-6. **系统设置 (`Settings`)**
+6. **汇丰美股网格 (`HSBC US Grid`)**
+   - 通过 Google OAuth 2.0 只读连接 Gmail，同步汇丰香港 `全部執行` 美股成交通知（忽略 `未能執行` / `取消`），按交易编号去重。
+   - FIFO 计算持仓、成本、已实现/未实现盈亏；Yahoo Finance 拉取最新/盘前报价；按可编辑网格间距给出简体中文买卖建议。
+   - 工作日 21:00（Asia/Shanghai）自动同步，并可复用现有 Bark 通道推送晚间简报。配置方法见 [`docs/hsbc-us-grid.md`](docs/hsbc-us-grid.md)。
+7. **系统设置 (`Settings`)**
    - 支持配置 **Google Gemini API**、**OpenAI 兼容接口（OpenAI / DeepSeek / 本地 Ollama）** 或 **本地规则解析**。
    - 支持测试 AI 连接、测试思源 MCP 连接并查看发现的 MCP 工具列表，以及清空示例数据/恢复演示数据。
 
@@ -106,6 +110,7 @@ docker compose up -d --build
 - **更新版本**：使用方式 A 可在 Docker 界面重新拉取镜像或配合 Watchtower 自动更新；使用方式 B 执行 `git pull && docker compose up -d --build`，数据卷不受影响。
 - **思源笔记连接**：容器内建议使用「直连思源内核 API (`siyuan_api`)」，地址填写 NAS/宿主机局域网 IP（如 `http://192.168.1.x:6806`）。
 - **外网访问安全**：已内置登录鉴权（PBKDF2 密码哈希 + `HttpOnly` 会话 Cookie + 登录防爆破锁定）。首次启动可通过页面向导初始化管理员账号，或在部署到公网前直接通过环境变量预设初始账号密码：`LIFEHUB_AUTH_USERNAME`（默认 `admin`）与 `LIFEHUB_AUTH_PASSWORD`；公网部署请务必配合 HTTPS 反向代理（如 Nginx / Caddy / Cloudflare）。
+- **汇丰美股网格 / Gmail**：在运行环境配置 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`GOOGLE_REDIRECT_URI`。完整步骤见 [`docs/hsbc-us-grid.md`](docs/hsbc-us-grid.md) 与 [`.env.example`](.env.example)。
 
 ## 鸿蒙 App 与华为 Push Kit
 

@@ -21,6 +21,9 @@ from .models import (
     CTraderOAuthExchangeRequest,
     CTraderOAuthRefreshRequest,
     CTraderSyncRequest,
+    HsbcBarkToggleRequest,
+    HsbcGridSettingUpdate,
+    HsbcSyncRequest,
     PhoneCommRecordRequest,
     PhoneNumberCreate,
     PhoneNumberUpdate,
@@ -61,6 +64,21 @@ from .services.ctrader_summary_service import (
     get_trading_session_window,
     send_daily_session_summary,
 )
+from .services.hsbc_bark import send_hsbc_bark_notification
+from .services.hsbc_gmail_oauth import (
+    build_google_authorize_url,
+    consume_oauth_state,
+    disconnect_gmail,
+    exchange_authorization_code as exchange_gmail_authorization_code,
+    google_oauth_configured,
+)
+from .services.hsbc_sync_service import (
+    build_dashboard,
+    hsbc_daily_sync_loop,
+    set_bark_daily_enabled,
+    sync_hsbc_emails,
+    upsert_grid_setting,
+)
 from .services.proxy_service import test_proxy_connection
 
 app = FastAPI(title="LifeHub API", version="1.0.0")
@@ -71,6 +89,7 @@ _PUBLIC_API_PATHS = {
     "/api/auth/setup",
     "/api/auth/login",
     "/api/auth/logout",
+    "/api/hsbc/gmail/oauth/callback",
 }
 _login_limiter = LoginRateLimiter()
 
@@ -387,6 +406,7 @@ async def on_startup() -> None:
     asyncio.create_task(_phone_keep_alive_loop())
     asyncio.create_task(_startup_update_notify_task())
     asyncio.create_task(_startup_legacy_deals_repair_task())
+    asyncio.create_task(hsbc_daily_sync_loop())
     await market_service.ensure_started_from_settings()
 
 
@@ -1237,6 +1257,120 @@ async def app_test_push() -> Dict[str, Any]:
 def reset_data_endpoint(reseed: bool = Query(False)) -> Dict[str, Any]:
     reset_all_data(reseed=reseed)
     return {"ok": True, "reseeded": reseed}
+
+
+# ---------------- HSBC US-stock grid ----------------
+
+
+def _hsbc_oauth_html(title: str, heading: str, body: str, ok: bool) -> HTMLResponse:
+    import html as _html
+
+    color = "#059669" if ok else "#dc2626"
+    return HTMLResponse(
+        status_code=200 if ok else 400,
+        content=f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{_html.escape(title)}</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:560px;margin:60px auto;padding:24px;line-height:1.6;">
+<h2 style="color:{color};">{_html.escape(heading)}</h2>
+<p>{body}</p>
+<p><a href="/?hsbc_gmail={'connected' if ok else 'error'}" style="color:#4f46e5;">返回汇丰美股网格</a></p>
+</body></html>""",
+    )
+
+
+@app.get("/api/hsbc/dashboard")
+async def api_hsbc_dashboard(symbol: str = Query("")) -> Dict[str, Any]:
+    return await build_dashboard(refresh_quotes=True, symbol=symbol)
+
+
+@app.get("/api/hsbc/status")
+def api_hsbc_status() -> Dict[str, Any]:
+    from .services.hsbc_sync_service import get_module_status
+
+    return get_module_status()
+
+
+@app.get("/api/hsbc/gmail/oauth/connect")
+def api_hsbc_gmail_oauth_connect() -> Dict[str, Any]:
+    try:
+        url = build_google_authorize_url()
+        return {"ok": True, "url": url, "configured": True}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/hsbc/gmail/oauth/callback", response_class=HTMLResponse)
+async def api_hsbc_gmail_oauth_callback(
+    code: str = Query(""),
+    state: str = Query(""),
+    error: str = Query(""),
+    error_description: str = Query(""),
+) -> HTMLResponse:
+    import html as _html
+
+    if error or not code:
+        err_msg = _html.escape(error_description or error or "未收到 Google 返回的授权 code")
+        return _hsbc_oauth_html("Gmail 授权失败", "Gmail 授权失败", err_msg, False)
+    if not consume_oauth_state(state):
+        return _hsbc_oauth_html("Gmail 授权失败", "Gmail 授权失败", "授权状态无效或已过期，请回到页面重新连接。", False)
+    try:
+        res = await exchange_gmail_authorization_code(code)
+        email = _html.escape(str(res.get("email") or ""))
+        return _hsbc_oauth_html(
+            "Gmail 授权成功",
+            "Gmail 授权成功",
+            f"已连接只读 Gmail：<strong>{email or '已授权账号'}</strong>。现在可以同步汇丰成交通知。",
+            True,
+        )
+    except Exception as exc:
+        return _hsbc_oauth_html("Gmail Token 换取失败", "Token 换取失败", _html.escape(str(exc)), False)
+
+
+@app.post("/api/hsbc/gmail/oauth/disconnect")
+def api_hsbc_gmail_oauth_disconnect() -> Dict[str, Any]:
+    disconnect_gmail()
+    return {"ok": True, "connected": False}
+
+
+@app.post("/api/hsbc/sync")
+async def api_hsbc_sync(payload: Optional[HsbcSyncRequest] = None) -> Dict[str, Any]:
+    req = payload or HsbcSyncRequest()
+    try:
+        dashboard = await sync_hsbc_emails(trigger="manual")
+        if req.push:
+            dashboard["bark"] = await send_hsbc_bark_notification(
+                dashboard,
+                new_fills=dashboard.get("new_fills") or [],
+                test=False,
+                force=False,
+            )
+        return dashboard
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc).strip() or repr(exc)) from exc
+
+
+@app.put("/api/hsbc/grid-settings")
+def api_hsbc_grid_settings(payload: HsbcGridSettingUpdate) -> Dict[str, Any]:
+    try:
+        saved = upsert_grid_setting(payload.symbol, payload.step, payload.shares_per_level, payload.active)
+        return {"ok": True, "setting": saved}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/hsbc/bark-daily")
+def api_hsbc_bark_daily(payload: HsbcBarkToggleRequest) -> Dict[str, Any]:
+    return set_bark_daily_enabled(payload.enabled)
+
+
+@app.post("/api/hsbc/bark/test")
+async def api_hsbc_bark_test() -> Dict[str, Any]:
+    dashboard = await build_dashboard(refresh_quotes=True)
+    return await send_hsbc_bark_notification(dashboard, new_fills=[], test=True, force=True)
+
+
+@app.get("/api/hsbc/oauth/config")
+def api_hsbc_oauth_config() -> Dict[str, Any]:
+    return {"configured": google_oauth_configured()}
 
 
 # Mount built frontend if present

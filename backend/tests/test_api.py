@@ -1644,6 +1644,76 @@ class TestLifeHubAPI(unittest.TestCase):
         with get_conn() as conn:
             conn.execute("DELETE FROM ctrader_deals")
 
+    def test_12_hsbc_grid_api_auth_settings_oauth_and_bark(self):
+        from unittest.mock import AsyncMock, patch
+
+        anon = TestClient(app)
+        self.assertEqual(anon.get("/api/hsbc/dashboard").status_code, 401)
+        self.assertEqual(anon.post("/api/hsbc/sync").status_code, 401)
+        self.assertEqual(
+            anon.put("/api/hsbc/grid-settings", json={"symbol": "GOOG", "step": 15, "shares_per_level": 1, "active": True}).status_code,
+            401,
+        )
+        self.assertEqual(anon.post("/api/hsbc/bark/test").status_code, 401)
+
+        dash = self.client.get("/api/hsbc/dashboard")
+        self.assertEqual(dash.status_code, 200, dash.text)
+        settings = {row["symbol"]: row for row in dash.json()["settings"]}
+        self.assertEqual(settings["GOOG"]["step"], 15)
+        self.assertEqual(settings["SPYM"]["step"], 5)
+        self.assertEqual(settings["NVDA"]["step"], 15)
+        self.assertEqual(settings["IAUM"]["step"], 1)
+
+        upd = self.client.put(
+            "/api/hsbc/grid-settings",
+            json={"symbol": "IAUM", "step": 1.5, "shares_per_level": 1, "active": False},
+        )
+        self.assertEqual(upd.status_code, 200, upd.text)
+        self.assertEqual(upd.json()["setting"]["step"], 1.5)
+        self.assertEqual(upd.json()["setting"]["active"], 0)
+        self.client.put(
+            "/api/hsbc/grid-settings",
+            json={"symbol": "IAUM", "step": 1, "shares_per_level": 1, "active": True},
+        )
+
+        toggle = self.client.put("/api/hsbc/bark-daily", json={"enabled": False})
+        self.assertEqual(toggle.status_code, 200)
+        self.assertFalse(toggle.json()["bark_daily_enabled"])
+        self.client.put("/api/hsbc/bark-daily", json={"enabled": True})
+
+        with patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_REDIRECT_URI": ""}):
+            resp = self.client.get("/api/hsbc/gmail/oauth/connect")
+            self.assertEqual(resp.status_code, 400)
+
+        with patch.dict(
+            os.environ,
+            {
+                "GOOGLE_CLIENT_ID": "demo-client",
+                "GOOGLE_CLIENT_SECRET": "demo-secret",
+                "GOOGLE_REDIRECT_URI": "http://127.0.0.1:8000/api/hsbc/gmail/oauth/callback",
+            },
+        ):
+            resp = self.client.get("/api/hsbc/gmail/oauth/connect")
+            self.assertEqual(resp.status_code, 200, resp.text)
+            url = resp.json()["url"]
+            self.assertIn("accounts.google.com", url)
+            self.assertIn("gmail.readonly", url)
+            self.assertIn("access_type=offline", url)
+            self.assertIn("prompt=consent", url)
+
+        fake = {"ok": True, "message": "Bark 推送成功"}
+        with patch("app.services.hsbc_bark.send_bark_push", new=AsyncMock(return_value=fake)) as mocked:
+            with patch("app.services.hsbc_sync_service.fetch_quotes", new=AsyncMock(return_value={})):
+                bark = self.client.post("/api/hsbc/bark/test")
+        self.assertEqual(bark.status_code, 200, bark.text)
+        self.assertTrue(bark.json()["ok"])
+        self.assertGreaterEqual(mocked.await_count, 1)
+        self.assertIn("测试推送", mocked.await_args.kwargs["title"])
+        self.assertTrue(mocked.await_args.kwargs["force"])
+
+        sync_unconnected = self.client.post("/api/hsbc/sync", json={"push": False})
+        self.assertEqual(sync_unconnected.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

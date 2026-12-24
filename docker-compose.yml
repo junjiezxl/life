@@ -8,6 +8,10 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - LIFEHUB_DB_PATH=/app/backend/data/life_hub.db
+      # 汇丰美股网格：Google OAuth（Gmail 只读）。真实值放在宿主机环境或 .env，不要提交密钥。
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-http://127.0.0.1:8000/api/hsbc/gmail/oauth/callback}
       # 部署到公网时建议预设管理员账号密码（也可首次打开网页初始化）：
       # - LIFEHUB_AUTH_USERNAME=admin
       # - LIFEHUB_AUTH_PASSWORD=change_me_strong_password
