@@ -1713,6 +1713,45 @@ class TestLifeHubAPI(unittest.TestCase):
 
         sync_unconnected = self.client.post("/api/hsbc/sync", json={"push": False})
         self.assertEqual(sync_unconnected.status_code, 400)
+        self.assertNotIn("GOOGLE_CLIENT_ID", sync_unconnected.text)
+
+        save = self.client.post(
+            "/api/hsbc/gmail/imap",
+            json={"email": "grid.user@gmail.com", "app_password": "abcd efgh ijkl mnop"},
+        )
+        self.assertEqual(save.status_code, 200, save.text)
+        saved = save.json()
+        self.assertTrue(saved["configured"])
+        self.assertEqual(saved["email"], "grid.user@gmail.com")
+        self.assertTrue(saved["password_set"])
+        self.assertNotIn("abcdefghijklmnop", save.text)
+        self.assertNotIn("abcd efgh ijkl mnop", save.text)
+        self.assertNotIn("app_password", saved)
+
+        status = self.client.get("/api/hsbc/gmail/imap")
+        self.assertEqual(status.status_code, 200, status.text)
+        self.assertEqual(status.json()["email"], "grid.user@gmail.com")
+        self.assertNotIn("abcdefghijklmnop", status.text)
+
+        dash_imap = self.client.get("/api/hsbc/status")
+        self.assertEqual(dash_imap.status_code, 200, dash_imap.text)
+        gmail = dash_imap.json()["gmail"]
+        self.assertTrue(gmail["connected"])
+        self.assertEqual(gmail["mode"], "imap")
+        self.assertEqual(gmail["email"], "grid.user@gmail.com")
+        self.assertNotIn("abcdefghijklmnop", dash_imap.text)
+
+        with patch(
+            "app.services.hsbc_gmail_imap.connect_gmail_imap",
+            side_effect=RuntimeError("imap mock"),
+        ):
+            bad_test = self.client.post("/api/hsbc/gmail/imap/test", json={})
+        self.assertEqual(bad_test.status_code, 400)
+
+        disconnect = self.client.post("/api/hsbc/gmail/imap/disconnect")
+        self.assertEqual(disconnect.status_code, 200, disconnect.text)
+        self.assertFalse(disconnect.json()["configured"])
+        self.assertNotIn("abcdefghijklmnop", disconnect.text)
 
 
 if __name__ == "__main__":
