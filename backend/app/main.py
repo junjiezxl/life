@@ -1280,7 +1280,7 @@ def _hsbc_oauth_html(title: str, heading: str, body: str, ok: bool) -> HTMLRespo
 <body style="font-family:system-ui,sans-serif;max-width:560px;margin:60px auto;padding:24px;line-height:1.6;">
 <h2 style="color:{color};">{_html.escape(heading)}</h2>
 <p>{body}</p>
-<p><a href="/?hsbc_gmail={'connected' if ok else 'error'}" style="color:#4f46e5;">返回汇丰美股网格</a></p>
+<p><a href="/?hsbc_gmail={'connected' if ok else 'error'}" style="color:#4f46e5;">返回系统设置</a></p>
 </body></html>""",
     )
 

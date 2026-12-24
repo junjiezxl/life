@@ -9,6 +9,7 @@ import {
   Globe,
   KeyRound,
   LogOut,
+  Mail,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -17,12 +18,14 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { AppSettings } from '../types';
+import { HsbcGmailSettingsCard } from './HsbcGmailSettingsCard';
 
-export type SettingsTabKey = 'ctrader' | 'push' | 'harmony' | 'proxy' | 'security';
+export type SettingsTabKey = 'ctrader' | 'push' | 'gmail' | 'harmony' | 'proxy' | 'security';
 
 const SETTINGS_TABS: Array<{ key: SettingsTabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'ctrader', label: 'cTrader', icon: Activity },
   { key: 'push', label: '消息推送', icon: BellRing },
+  { key: 'gmail', label: 'Gmail 邮箱', icon: Mail },
   { key: 'harmony', label: '鸿蒙 App', icon: Smartphone },
   { key: 'proxy', label: '全局代理', icon: Globe },
   { key: 'security', label: '账号 & 数据', icon: ShieldCheck },
@@ -386,7 +389,7 @@ export const SettingsView: React.FC<Props> = ({
             );
           })}
         </div>
-        {activeSection !== 'security' && (
+        {activeSection !== 'security' && activeSection !== 'gmail' && (
           <button
             type="button"
             disabled={saving}
@@ -399,7 +402,9 @@ export const SettingsView: React.FC<Props> = ({
         )}
       </div>
 
-      {activeSection !== 'security' && (
+      {activeSection === 'gmail' && <HsbcGmailSettingsCard onNotify={onNotify} />}
+
+      {activeSection !== 'security' && activeSection !== 'gmail' && (
         <form onSubmit={handleSave} className="space-y-6">
           {/* Global Outbound Proxy Config */}
           {activeSection === 'proxy' && (

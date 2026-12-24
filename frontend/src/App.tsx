@@ -27,9 +27,12 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('hsbc_gmail') ? 'hsbc' : 'ctrader';
+    return params.get('hsbc_gmail') ? 'settings' : 'ctrader';
   });
-  const [settingsTab, setSettingsTab] = useState<SettingsTabKey>('ctrader');
+  const [settingsTab, setSettingsTab] = useState<SettingsTabKey>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('hsbc_gmail') ? 'gmail' : 'ctrader';
+  });
   const [buildInfo, setBuildInfo] = useState<HealthResponse['build'] | null>(null);
   const [marketStatus, setMarketStatus] = useState<CTraderMarketStatus | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -310,7 +313,12 @@ export function App() {
             />
           )}
 
-          {activeTab === 'hsbc' && <HsbcGridView onNotify={showToast} />}
+          {activeTab === 'hsbc' && (
+            <HsbcGridView
+              onNotify={showToast}
+              onNavigateSettings={() => navigateSettings('gmail')}
+            />
+          )}
 
           {activeTab === 'phones' && (
             <PhoneNumbersView
