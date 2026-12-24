@@ -11,6 +11,7 @@ import type {
   HealthResponse,
   HsbcDashboard,
   HsbcGridSetting,
+  HsbcImapStatus,
   HsbcModuleStatus,
   PhoneNumber,
   PhoneNumbersResponse,
@@ -193,6 +194,18 @@ export const api = {
   getHsbcDashboard: () => request<HsbcDashboard>('/api/hsbc/dashboard'),
   connectHsbcGmail: () => request<{ ok: boolean; url: string }>('/api/hsbc/gmail/oauth/connect'),
   disconnectHsbcGmail: () => request<{ ok: boolean; connected: boolean }>('/api/hsbc/gmail/oauth/disconnect', { method: 'POST' }),
+  saveHsbcImap: (payload: { email: string; app_password: string }) =>
+    request<HsbcImapStatus & { ok: boolean }>('/api/hsbc/gmail/imap', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  testHsbcImap: (payload?: { email?: string; app_password?: string }) =>
+    request<{ ok: boolean; message: string; email?: string; folders?: string[] }>('/api/hsbc/gmail/imap/test', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  disconnectHsbcImap: () =>
+    request<HsbcImapStatus & { ok: boolean }>('/api/hsbc/gmail/imap/disconnect', { method: 'POST' }),
   syncHsbcTrades: (push = false) =>
     request<HsbcDashboard>('/api/hsbc/sync', { method: 'POST', body: JSON.stringify({ push }) }),
   updateHsbcGridSetting: (payload: { symbol: string; step: number; shares_per_level: number; active: boolean }) =>

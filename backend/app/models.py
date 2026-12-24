@@ -168,3 +168,13 @@ class HsbcBarkToggleRequest(BaseModel):
 
 class HsbcSyncRequest(BaseModel):
     push: bool = False
+
+
+class HsbcImapSaveRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    app_password: str = Field("", max_length=64)
+
+
+class HsbcImapTestRequest(BaseModel):
+    email: str = Field("", max_length=254)
+    app_password: str = Field("", max_length=64)

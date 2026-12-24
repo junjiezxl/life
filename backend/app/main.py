@@ -23,6 +23,8 @@ from .models import (
     CTraderSyncRequest,
     HsbcBarkToggleRequest,
     HsbcGridSettingUpdate,
+    HsbcImapSaveRequest,
+    HsbcImapTestRequest,
     HsbcSyncRequest,
     PhoneCommRecordRequest,
     PhoneNumberCreate,
@@ -65,6 +67,12 @@ from .services.ctrader_summary_service import (
     send_daily_session_summary,
 )
 from .services.hsbc_bark import send_hsbc_bark_notification
+from .services.hsbc_gmail_imap import (
+    clear_imap_credentials,
+    get_imap_status,
+    save_imap_credentials,
+    test_imap_connection_async,
+)
 from .services.hsbc_gmail_oauth import (
     build_google_authorize_url,
     consume_oauth_state,
@@ -1331,6 +1339,35 @@ def api_hsbc_gmail_oauth_disconnect() -> Dict[str, Any]:
     return {"ok": True, "connected": False}
 
 
+@app.get("/api/hsbc/gmail/imap")
+def api_hsbc_gmail_imap_status() -> Dict[str, Any]:
+    return get_imap_status()
+
+
+@app.post("/api/hsbc/gmail/imap")
+def api_hsbc_gmail_imap_save(payload: HsbcImapSaveRequest) -> Dict[str, Any]:
+    try:
+        status = save_imap_credentials(payload.email, payload.app_password)
+        return {"ok": True, **status}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/hsbc/gmail/imap/test")
+async def api_hsbc_gmail_imap_test(payload: Optional[HsbcImapTestRequest] = None) -> Dict[str, Any]:
+    req = payload or HsbcImapTestRequest()
+    result = await test_imap_connection_async(req.email, req.app_password)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message") or "Gmail IMAP 连接失败")
+    return result
+
+
+@app.post("/api/hsbc/gmail/imap/disconnect")
+def api_hsbc_gmail_imap_disconnect() -> Dict[str, Any]:
+    status = clear_imap_credentials()
+    return {"ok": True, **status}
+
+
 @app.post("/api/hsbc/sync")
 async def api_hsbc_sync(payload: Optional[HsbcSyncRequest] = None) -> Dict[str, Any]:
     req = payload or HsbcSyncRequest()
@@ -1370,7 +1407,7 @@ async def api_hsbc_bark_test() -> Dict[str, Any]:
 
 @app.get("/api/hsbc/oauth/config")
 def api_hsbc_oauth_config() -> Dict[str, Any]:
-    return {"configured": google_oauth_configured()}
+    return {"configured": google_oauth_configured(), "imap": get_imap_status()}
 
 
 # Mount built frontend if present

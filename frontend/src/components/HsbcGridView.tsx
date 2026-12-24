@@ -82,6 +82,9 @@ export const HsbcGridView: React.FC<Props> = ({ onNotify }) => {
   const [pushing, setPushing] = useState(false);
   const [symbolFilter, setSymbolFilter] = useState('ALL');
   const [drafts, setDrafts] = useState<Record<string, { step: string; shares: string; active: boolean }>>({});
+  const [imapEmail, setImapEmail] = useState('');
+  const [imapPassword, setImapPassword] = useState('');
+  const [imapBusy, setImapBusy] = useState(false);
 
   const applyDashboard = useCallback((dash: HsbcDashboard) => {
     setData(dash);
@@ -94,6 +97,8 @@ export const HsbcGridView: React.FC<Props> = ({ onNotify }) => {
       };
     }
     setDrafts(next);
+    const savedEmail = dash.status?.gmail?.imap?.email || '';
+    if (savedEmail) setImapEmail(savedEmail);
   }, []);
 
   const loadDashboard = useCallback(async () => {
@@ -138,13 +143,58 @@ export const HsbcGridView: React.FC<Props> = ({ onNotify }) => {
     }
   };
 
-  const handleDisconnect = async () => {
+  const handleDisconnectOauth = async () => {
     try {
       await api.disconnectHsbcGmail();
-      onNotify('已断开 Gmail 连接');
+      onNotify('已断开 Gmail OAuth 连接');
       await loadDashboard();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '断开失败');
+    }
+  };
+
+  const handleSaveImap = async () => {
+    setImapBusy(true);
+    try {
+      await api.saveHsbcImap({ email: imapEmail, app_password: imapPassword });
+      setImapPassword('');
+      onNotify('已保存 Gmail IMAP 应用专用密码');
+      await loadDashboard();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '保存 IMAP 凭据失败');
+    } finally {
+      setImapBusy(false);
+    }
+  };
+
+  const handleTestImap = async () => {
+    setImapBusy(true);
+    try {
+      const res = await api.testHsbcImap({
+        email: imapEmail,
+        app_password: imapPassword,
+      });
+      onNotify(res.message || 'Gmail IMAP 连接成功');
+      await loadDashboard();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gmail IMAP 测试失败');
+    } finally {
+      setImapBusy(false);
+    }
+  };
+
+  const handleDisconnectImap = async () => {
+    setImapBusy(true);
+    try {
+      await api.disconnectHsbcImap();
+      setImapEmail('');
+      setImapPassword('');
+      onNotify('已清除 Gmail IMAP 凭据');
+      await loadDashboard();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '断开 IMAP 失败');
+    } finally {
+      setImapBusy(false);
     }
   };
 
@@ -207,6 +257,12 @@ export const HsbcGridView: React.FC<Props> = ({ onNotify }) => {
   const status = data?.status;
   const summary = data?.summary;
   const gmail = status?.gmail;
+  const imap = gmail?.imap;
+  const oauthConfigured = Boolean(gmail?.oauth_configured || gmail?.oauth?.configured);
+  const imapConnected = Boolean(imap?.configured || gmail?.mode === 'imap');
+  const connectionLabel = gmail?.connected
+    ? `已连接 ${gmail.email || ''}（${gmail.mode === 'imap' ? 'IMAP 应用专用密码' : 'Google OAuth'}）`.trim()
+    : '未连接';
 
   return (
     <div className="space-y-5">
@@ -215,33 +271,15 @@ export const HsbcGridView: React.FC<Props> = ({ onNotify }) => {
           <div>
             <h2 className="text-sm font-semibold text-slate-900">Gmail 连接与同步</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              只读拉取汇丰香港成交通知（全部執行），工作日 21:00（Asia/Shanghai）自动同步。
+              使用 Gmail 应用专用密码通过 IMAP 只读拉取汇丰香港成交通知（全部執行），无需 Google Cloud Console。工作日 21:00（Asia/Shanghai）自动同步。
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={handleConnect}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700 cursor-pointer"
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              {gmail?.connected ? '重新连接 Gmail' : '连接 Gmail'}
-            </button>
-            {gmail?.connected && (
-              <button
-                type="button"
-                onClick={handleDisconnect}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <Unplug className="h-3.5 w-3.5" />
-                断开
-              </button>
-            )}
-            <button
-              type="button"
               disabled={syncing}
               onClick={() => handleSync(false)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
               立即同步
@@ -258,12 +296,106 @@ export const HsbcGridView: React.FC<Props> = ({ onNotify }) => {
           </div>
         </div>
 
+        <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3.5 space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="text-[11px] text-slate-500">
+              Gmail 邮箱
+              <input
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800"
+                value={imapEmail}
+                onChange={(e) => setImapEmail(e.target.value)}
+                placeholder="your.name@gmail.com"
+                autoComplete="username"
+              />
+            </label>
+            <label className="text-[11px] text-slate-500">
+              应用专用密码
+              <input
+                type="password"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800"
+                value={imapPassword}
+                onChange={(e) => setImapPassword(e.target.value)}
+                placeholder={imap?.password_set ? `已保存 ${imap.password_masked || '****************'}` : '16 位密码，空格会自动忽略'}
+                autoComplete="new-password"
+              />
+            </label>
+          </div>
+          <p className="text-[11px] leading-relaxed text-slate-500">
+            需先开启 Gmail 两步验证，再到{' '}
+            <a
+              href="https://myaccount.google.com/apppasswords"
+              target="_blank"
+              rel="noreferrer"
+              className="text-indigo-600 hover:underline"
+            >
+              https://myaccount.google.com/apppasswords
+            </a>{' '}
+            生成 16 位应用专用密码。请勿填写 Google 登录密码。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={imapBusy}
+              onClick={handleSaveImap}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+            >
+              <Save className="h-3.5 w-3.5" />
+              保存
+            </button>
+            <button
+              type="button"
+              disabled={imapBusy}
+              onClick={handleTestImap}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              测试连接
+            </button>
+            {imapConnected && (
+              <button
+                type="button"
+                disabled={imapBusy}
+                onClick={handleDisconnectImap}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+              >
+                <Unplug className="h-3.5 w-3.5" />
+                断开 IMAP
+              </button>
+            )}
+          </div>
+          {imap?.last_test_message && (
+            <p className={`text-[11px] ${imap.last_test_ok ? 'text-emerald-600' : 'text-rose-600'}`}>{imap.last_test_message}</p>
+          )}
+        </div>
+
+        {oauthConfigured && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-slate-200 px-3 py-2.5">
+            <span className="text-[11px] text-slate-500">可选：Google OAuth 只读授权</span>
+            <button
+              type="button"
+              onClick={handleConnect}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              {gmail?.oauth_connected ? '重新连接 OAuth' : '连接 OAuth'}
+            </button>
+            {gmail?.oauth_connected && (
+              <button
+                type="button"
+                onClick={handleDisconnectOauth}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Unplug className="h-3.5 w-3.5" />
+                断开 OAuth
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
           <div className="rounded-xl bg-slate-50 px-3 py-2.5">
             <div className="text-slate-400">Gmail 状态</div>
-            <div className="mt-1 font-medium text-slate-800">
-              {gmail?.connected ? `已连接 ${gmail.email || ''}`.trim() : gmail?.configured ? '未连接' : '未配置 Google OAuth 环境变量'}
-            </div>
+            <div className="mt-1 font-medium text-slate-800">{connectionLabel}</div>
           </div>
           <div className="rounded-xl bg-slate-50 px-3 py-2.5">
             <div className="text-slate-400">上次同步（Asia/Shanghai）</div>
@@ -472,7 +604,7 @@ export const HsbcGridView: React.FC<Props> = ({ onNotify }) => {
             {trades.length === 0 && (
               <tr>
                 <td colSpan={7} className="py-6 text-center text-slate-400">
-                  暂无成交。连接 Gmail 后点击「立即同步」。
+                  暂无成交。保存 Gmail 应用专用密码后点击「立即同步」。
                 </td>
               </tr>
             )}

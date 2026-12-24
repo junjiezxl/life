@@ -311,12 +311,40 @@ export interface HealthResponse {
   };
 }
 
-export interface HsbcGmailStatus {
+export interface HsbcImapStatus {
+  configured: boolean;
+  connected: boolean;
+  email: string;
+  password_set: boolean;
+  password_masked?: string;
+  connected_at?: string;
+  updated_at?: string;
+  last_tested_at?: string;
+  last_test_ok?: boolean;
+  last_test_message?: string;
+  mode?: string;
+}
+
+export interface HsbcOauthStatus {
   connected: boolean;
   email: string;
   configured: boolean;
   redirect_uri?: string;
   connected_at?: string;
+}
+
+export interface HsbcGmailStatus {
+  connected: boolean;
+  email: string;
+  configured: boolean;
+  mode?: 'imap' | 'oauth' | '';
+  oauth_configured?: boolean;
+  oauth_connected?: boolean;
+  imap_configured?: boolean;
+  redirect_uri?: string;
+  connected_at?: string;
+  imap?: HsbcImapStatus;
+  oauth?: HsbcOauthStatus;
 }
 
 export interface HsbcModuleStatus {

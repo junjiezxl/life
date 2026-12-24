@@ -3,18 +3,24 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from ..db import get_all_settings, get_conn, now_iso, update_settings
 from .bark_service import has_any_push_channel
 from .hsbc_bark import send_hsbc_bark_notification
 from .hsbc_fifo import apply_quotes_to_holdings, compute_fifo_ledger
+from .hsbc_gmail_imap import (
+    fetch_hsbc_imap_messages_async,
+    get_imap_credentials,
+    get_imap_status,
+)
 from .hsbc_gmail_oauth import (
     extract_gmail_bodies,
     fetch_gmail_message,
     get_gmail_connection,
     get_valid_access_token,
+    google_oauth_configured,
     list_hsbc_executed_messages,
 )
 from .hsbc_parser import is_hsbc_sender
@@ -154,6 +160,38 @@ def upsert_grid_setting(symbol: str, step: float, shares_per_level: float, activ
     return dict(row)
 
 
+def get_mail_connection() -> Dict[str, Any]:
+    oauth = get_gmail_connection()
+    imap = get_imap_status()
+    mode = ""
+    email = ""
+    connected = False
+    connected_at = ""
+    if imap.get("configured"):
+        mode = "imap"
+        email = imap.get("email") or ""
+        connected = True
+        connected_at = imap.get("connected_at") or ""
+    elif oauth.get("connected"):
+        mode = "oauth"
+        email = oauth.get("email") or ""
+        connected = True
+        connected_at = oauth.get("connected_at") or ""
+    return {
+        "connected": connected,
+        "email": email,
+        "mode": mode,
+        "configured": bool(imap.get("configured") or oauth.get("configured")),
+        "oauth_configured": bool(oauth.get("configured") or google_oauth_configured()),
+        "oauth_connected": bool(oauth.get("connected")),
+        "imap_configured": bool(imap.get("configured")),
+        "redirect_uri": oauth.get("redirect_uri") or "",
+        "connected_at": connected_at,
+        "imap": imap,
+        "oauth": oauth,
+    }
+
+
 def get_module_status() -> Dict[str, Any]:
     with get_conn() as conn:
         ensure_hsbc_tables(conn)
@@ -164,7 +202,7 @@ def get_module_status() -> Dict[str, Any]:
         last_scheduled = _state_get(conn, "last_scheduled_sync_date")
         trade_count = conn.execute("SELECT COUNT(*) FROM hsbc_trades").fetchone()[0]
     settings = get_all_settings()
-    gmail = get_gmail_connection()
+    gmail = get_mail_connection()
     return {
         "gmail": gmail,
         "last_sync_at": last_sync_at,
@@ -218,39 +256,78 @@ def _insert_fill(conn: Any, fill: Dict[str, Any]) -> bool:
     return inserted
 
 
+async def _collect_oauth_fills() -> Tuple[int, int, int, List[Dict[str, Any]]]:
+    access = await get_valid_access_token()
+    message_ids = await list_hsbc_executed_messages(access)
+    inserted_fills: List[Dict[str, Any]] = []
+    parsed = 0
+    skipped = 0
+    for mid in message_ids:
+        message = await fetch_gmail_message(access, mid)
+        subject, sender, received_at, body = extract_gmail_bodies(message)
+        if sender and not is_hsbc_sender(sender):
+            skipped += 1
+            continue
+        fill = parse_hsbc_execution_email(
+            subject=subject,
+            body=body,
+            sender=sender,
+            received_at=received_at,
+            message_id=mid,
+        )
+        if not fill:
+            skipped += 1
+            continue
+        parsed += 1
+        with get_conn() as conn:
+            ensure_hsbc_tables(conn)
+            if _insert_fill(conn, fill):
+                inserted_fills.append(fill)
+    return len(message_ids), parsed, skipped, inserted_fills
+
+
+async def _collect_imap_fills() -> Tuple[int, int, int, List[Dict[str, Any]]]:
+    messages = await fetch_hsbc_imap_messages_async()
+    inserted_fills: List[Dict[str, Any]] = []
+    parsed = 0
+    skipped = 0
+    for item in messages:
+        sender = item.get("sender") or ""
+        if sender and not is_hsbc_sender(sender):
+            skipped += 1
+            continue
+        fill = parse_hsbc_execution_email(
+            subject=item.get("subject") or "",
+            body=item.get("body") or "",
+            sender=sender,
+            received_at=item.get("received_at") or "",
+            message_id=item.get("message_id") or "",
+        )
+        if not fill:
+            skipped += 1
+            continue
+        parsed += 1
+        with get_conn() as conn:
+            ensure_hsbc_tables(conn)
+            if _insert_fill(conn, fill):
+                inserted_fills.append(fill)
+    return len(messages), parsed, skipped, inserted_fills
+
+
 async def sync_hsbc_emails(*, trigger: str = "manual") -> Dict[str, Any]:
     async with _sync_lock:
-        gmail = get_gmail_connection()
-        if not gmail.get("connected"):
-            raise RuntimeError("尚未连接 Gmail，请先完成 Google 授权")
-        access = await get_valid_access_token()
-        message_ids = await list_hsbc_executed_messages(access)
-        inserted_fills: List[Dict[str, Any]] = []
-        parsed = 0
-        skipped = 0
-        for mid in message_ids:
-            message = await fetch_gmail_message(access, mid)
-            subject, sender, received_at, body = extract_gmail_bodies(message)
-            if sender and not is_hsbc_sender(sender):
-                skipped += 1
-                continue
-            fill = parse_hsbc_execution_email(
-                subject=subject,
-                body=body,
-                sender=sender,
-                received_at=received_at,
-                message_id=mid,
-            )
-            if not fill:
-                skipped += 1
-                continue
-            parsed += 1
-            with get_conn() as conn:
-                ensure_hsbc_tables(conn)
-                if _insert_fill(conn, fill):
-                    inserted_fills.append(fill)
+        imap_ready = bool(get_imap_credentials())
+        oauth = get_gmail_connection()
+        if imap_ready:
+            scanned, parsed, skipped, inserted_fills = await _collect_imap_fills()
+            source = "IMAP"
+        elif oauth.get("connected"):
+            scanned, parsed, skipped, inserted_fills = await _collect_oauth_fills()
+            source = "OAuth"
+        else:
+            raise RuntimeError("尚未连接 Gmail。请填写 Gmail 地址和应用专用密码，或在已配置 Google OAuth 时完成授权。")
 
-        msg = f"扫描 {len(message_ids)} 封全部执行邮件，解析 {parsed} 笔，新增 {len(inserted_fills)} 笔"
+        msg = f"通过 {source} 扫描 {scanned} 封全部执行邮件，解析 {parsed} 笔，新增 {len(inserted_fills)} 笔"
         with get_conn() as conn:
             ensure_hsbc_tables(conn)
             _state_set(conn, "last_sync_at", datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"))
@@ -260,7 +337,7 @@ async def sync_hsbc_emails(*, trigger: str = "manual") -> Dict[str, Any]:
         dashboard = await build_dashboard(refresh_quotes=True)
         dashboard["sync"] = {
             "ok": True,
-            "scanned": len(message_ids),
+            "scanned": scanned,
             "parsed": parsed,
             "inserted": len(inserted_fills),
             "skipped": skipped,
@@ -357,7 +434,7 @@ async def hsbc_daily_sync_loop() -> None:
     while True:
         try:
             if should_run_scheduled_sync():
-                gmail = get_gmail_connection()
+                gmail = get_mail_connection()
                 if gmail.get("connected"):
                     await run_scheduled_sync_and_push()
                 else:
